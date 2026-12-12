@@ -1,70 +1,83 @@
-# Telegram Jellyfin Sync
+# SyncNest
 
-Copies videos from the tablet's Telegram download folder to a Jellyfin movies folder over SFTP.
-Android 8.0 or newer. Kotlin, Jetpack Compose, WorkManager, JSch (maintained fork).
+**Your personal cloud. Your files. Your server.**
 
-## 1. Build the APK
+Copies files from an Android tablet to an Ubuntu home server over SFTP, one module at a time.
+Version 2.0 of Telegram Jellyfin Sync: same app ID (`com.homelab.tgsync`) and signing key.
+Android 8.0 or newer.
 
-**Option A: GitHub (nothing to install)**
-1. Create a **private** GitHub repository.
-2. Upload the contents of this folder to it. `.github` is a hidden folder, so check it arrived.
-   If not, use *Add file > Create new file*, name it `.github/workflows/build.yml` and paste the contents.
-3. Open **Actions > Build APK**. When the run is green, download `TelegramJellyfinSync-apk`,
-   unzip it, and copy `app-release.apk` to the tablet.
+| Module | Suggested source | Server folder | Types |
+|---|---|---|---|
+| Movies | Download/Telegram (top level only) | /srv/media/Movies/ | mkv mp4 avi mov wmv m4v webm mpeg mpg ts |
+| Music | Music | /srv/media/Music/ | flac wav mp3 m4a aac ogg opus alac aiff ape wma |
+| Photos | a folder, or all photos on the device | /srv/media/Photos/ | jpg jpeg png webp heic heif gif bmp tiff dng |
+| Documents | Documents | /srv/media/Documents/ | pdf doc docx xls xlsx ppt pptx txt csv rtf epub |
+| Custom (any number) | any folder | you choose | chosen types, or all files |
 
-**Option B: Android Studio**
-Open this folder, let Gradle sync, then run `./gradlew :app:assembleRelease`.
-The APK is at `app/build/outputs/apk/release/app-release.apk`.
+## Upgrading from Telegram Jellyfin Sync
 
-The signing key in `signing/` lets every build update the installed app. Keep the repository private.
+1. Download `SyncNest-apk` from **Actions > Build APK** and install `app-release.apk` over the old app.
+   **Do not uninstall first**, or settings and history are lost.
+2. Your server login, trusted server key, Telegram folder, schedule and upload history carry over to
+   the Movies module. The app is now called SyncNest.
+3. Open **Settings**, check the Tailscale address, and tap **Save and test connection**.
+4. Choose folders for the other modules. They do nothing until you do.
 
-## 2. Prepare the Ubuntu server
-
-```bash
-sudo apt install openssh-server acl
-sudo setfacl -m u:my:rwx /srv/media/Movies     # let user "my" add files
-sudo -u jellyfin ls /srv/media/Movies          # Jellyfin must be able to read it
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub   # fingerprint to compare in the app
-```
-
-Uploaded files get mode 0644 so Jellyfin can read them.
-
-Optional SSH key login instead of a password (run on any computer, then import the private key file
-`tablet_key` into the app and delete other copies):
+## Server setup
 
 ```bash
-ssh-keygen -t ed25519 -f tablet_key
-ssh-copy-id -i tablet_key.pub my@192.168.1.200
+sudo mkdir -p /srv/media/{Movies,Music,Photos,Documents,Custom}
+sudo apt install acl
+sudo setfacl -R -m u:my:rwX /srv/media/{Movies,Music,Photos,Documents,Custom}
+sudo -u jellyfin ls /srv/media/Movies      # Jellyfin must be able to read it
 ```
 
-## 3. First run on the tablet
+Uploaded files get mode 0644 and new folders 0755, so other accounts on the server can read them.
+If documents or photos should be private: `sudo chmod 750 /srv/media/Documents` and grant access with ACLs.
 
-1. Install the APK (allow installing from unknown sources) and allow notifications.
-2. **Settings > Choose folder**: select `Download/Telegram` and tap *Use this folder*.
-3. Enter the password or key, then **Save and test connection**. Compare the fingerprint, tap **Trust**.
-4. **Dashboard > Sync Now** (this is the start-sync button).
-5. For large background uploads, set the app's battery usage to **Unrestricted**.
+## Away from home (Tailscale)
 
-## How it behaves
+- Install Tailscale on the server and the tablet, signed in to the same tailnet.
+  `tailscale ip -4` on the server should show the address in Settings.
+- The app tries the local address first, then Tailscale, then the MagicDNS name if you enter one.
+- Do not forward port 22 on your router. The app refuses public IP addresses.
+- Leave Tailscale SSH (`tailscale up --ssh`) off. It replaces normal SSH on the Tailscale address
+  and presents a different server key.
+- Automatic sync stays on Wi-Fi unless a module allows mobile data. "Sync now" works on any network.
 
-- Automatic sync runs on app launch and every 6 hours (configurable), on Wi-Fi/Ethernet only unless
-  mobile data is allowed. **Sync Now works on any network**, because you asked for it.
-- Only the listed video extensions, and only files directly in the chosen folder (no subfolders).
-- A file changed within the last minute is left for the next run, in case it is still being written.
-- Same name and size on the server: skipped. Same name, different size: reported as a conflict and
-  left alone. Nothing on the server is overwritten and nothing on the tablet is changed.
-- Already uploaded files stay skipped even if you later move them on the server.
-  *History > Clear history* allows them to be uploaded again.
-- Uploads go to a hidden `.tgsync-*.part` file, renamed only once the size matches.
-  Resume compares the last 256 KB of the partial file; there is no full-file checksum.
-- **Pause** keeps the partial file. **Cancel** during an upload removes it. Automatic sync may
-  upload that file again later; turn it off in Settings if you don't want that.
-- Publishing uses a hard link so it cannot overwrite. On filesystems without hard links (exFAT, SMB)
-  it checks and then renames, which leaves a very small race if something else creates the same name.
-- Android controls background timing, and Android 15+ limits background data-transfer services to
-  about 6 hours per day. An interrupted upload resumes on a later run or when you open the app.
+## How syncing behaves
 
-## Tests
+- One transfer at a time; other modules wait in the Queue.
+- Uploads go to a hidden `.tgsync-*.part` file and get their real name only when complete.
+- Nothing on the server is overwritten and nothing on either side is deleted
+  (except the app's own `.part` files).
+- With SHA-256 verification on (the default), each upload is checked against the original. Large movies
+  take longer because they are read twice and hashed on the server. It can be turned off per module.
+  Checksums use `sha256sum` over SSH; an SFTP-only account falls back to downloading each file again.
+- A file with the same name but different content is reported as **CONFLICT** and left alone. This
+  includes a document you edited after it was synced: the server keeps the first version.
+- Files changed within the last minute wait for the next run.
+- **Pause** keeps the partial upload. **Cancel** during a transfer removes it. Cancelling a module that
+  is already paused leaves its hidden `.part` file on the server.
+- Folder layout options (artist/album, genre, year/month) apply to new uploads only.
+- Android decides when background jobs run, and Android 15+ limits background transfers to about
+  6 hours a day. For large files set the app's battery usage to **Unrestricted**.
 
-`core/` holds the transfer logic and its tests, which run against a real SSH server.
-See `.github/workflows/build.yml` for the environment variables they need.
+## Code layout and extending
+
+- `core/` - transfer engine and SFTP, plain Kotlin, no Android. A new module type is one entry in
+  `ModuleType`, plus adding it to the defaults in `data/Profiles.kt` if it should appear by itself.
+- `app/data` - profiles, settings (Keystore-encrypted secrets), Room history, file sources.
+- `app/sync` - the queue, WorkManager jobs and notifications.
+- `app/ui` - Compose screens.
+
+Not built yet: remote file browser, downloads, offline sync, Jellyfin refresh, Immich, server search,
+backup verification, several servers or users, storage alerts, integrity reports, and a Backups module
+(a custom folder with a blank type list copies everything).
+
+## Build and tests
+
+GitHub Actions builds the APK (`.github/workflows/build.yml`), or run
+`./gradlew :app:assembleRelease`. CI runs the engine tests against a real SSH server, and on an
+Android 14 emulator an upgrade from version 1 plus app tests (`ci/emulator-test.sh`).
+The signing key in `signing/` lets updates install. Keep this repository private.
