@@ -20,17 +20,16 @@ import com.homelab.tgsync.ui.formatBytes
 
 object Notifications {
     const val PROGRESS_ID = 1
-    private const val RESULT_ID = 2
     private const val PROGRESS_CHANNEL = "progress"
     private const val RESULT_CHANNEL = "results"
 
     private fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(PROGRESS_CHANNEL, "Sync progress", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(PROGRESS_CHANNEL, "SyncNest transfers", NotificationManager.IMPORTANCE_LOW)
         )
         manager.createNotificationChannel(
-            NotificationChannel(RESULT_CHANNEL, "Sync results and errors", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(RESULT_CHANNEL, "SyncNest results and errors", NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -42,16 +41,20 @@ object Notifications {
         context, code, Intent(context, ActionReceiver::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE
     )
 
-    fun progress(context: Context, p: Progress): Notification {
+    fun progress(context: Context, module: String?, p: Progress): Notification {
         createChannels(context)
         val uploading = p.phase == Phase.UPLOADING
         val percent = if (p.overallTotal > 0) (p.overallSent * 100 / p.overallTotal).toInt() else 0
+        val text = when {
+            uploading -> "${p.currentName} · $percent% · ${formatBytes(p.bytesPerSecond)}/s"
+            p.phase == Phase.VERIFYING -> "Verifying ${p.currentName}"
+            p.phase == Phase.RETRYING -> "Connection problem, retrying"
+            else -> "Checking for new files"
+        }
         return NotificationCompat.Builder(context, PROGRESS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(if (uploading) "Uploading ${p.currentName}" else "Sync started")
-            .setContentText(
-                if (uploading) "$percent% overall · ${formatBytes(p.bytesPerSecond)}/s" else "Checking for new videos"
-            )
+            .setContentTitle(if (module == null) "SyncNest" else "SyncNest · $module")
+            .setContentText(text)
             .setProgress(100, percent, !uploading)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -67,12 +70,13 @@ object Notifications {
         ) == PackageManager.PERMISSION_GRANTED
 
     @Suppress("MissingPermission")
-    fun update(context: Context, p: Progress) {
-        if (allowed(context)) NotificationManagerCompat.from(context).notify(PROGRESS_ID, progress(context, p))
+    fun update(context: Context, module: String, p: Progress) {
+        if (allowed(context)) NotificationManagerCompat.from(context).notify(PROGRESS_ID, progress(context, module, p))
     }
 
+    /** One result notification per module; a newer one replaces the older. */
     @Suppress("MissingPermission")
-    fun result(context: Context, title: String, text: String) {
+    fun result(context: Context, key: String, title: String, text: String) {
         createChannels(context)
         if (!allowed(context)) return
         val notification = NotificationCompat.Builder(context, RESULT_CHANNEL)
@@ -84,7 +88,7 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(openApp(context))
             .build()
-        NotificationManagerCompat.from(context).notify(RESULT_ID, notification)
+        NotificationManagerCompat.from(context).notify(key, 2, notification)
     }
 
     fun clearProgress(context: Context) = NotificationManagerCompat.from(context).cancel(PROGRESS_ID)

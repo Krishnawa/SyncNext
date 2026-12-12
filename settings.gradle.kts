@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TelegramJellyfinSync"
+rootProject.name = "SyncNest"
 include(":app", ":core")

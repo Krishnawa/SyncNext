@@ -11,66 +11,98 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.homelab.tgsync.core.StopReason
-import com.homelab.tgsync.data.Settings
+import com.homelab.tgsync.data.Profiles
 import java.util.concurrent.TimeUnit
 
 object Scheduler {
     private const val NOW = "sync-now"
-    private const val PERIODIC = "sync-periodic"
+    /** The single periodic job of version 1. */
+    private const val OLD_PERIODIC = "sync-periodic"
+    private fun periodicName(profileId: String) = "periodic-$profileId"
 
-    private fun constraints(settings: Settings, manual: Boolean) = Constraints.Builder()
-        .setRequiredNetworkType(
-            if (manual || settings.allowMobile) NetworkType.CONNECTED else NetworkType.UNMETERED
-        )
-        .build()
+    // Whether Wi-Fi is required is checked when the job runs, per module. A VPN such as Tailscale
+    // can make Wi-Fi look metered to a job constraint.
+    private val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-    private fun enqueue(context: Context, trigger: String, policy: ExistingWorkPolicy) {
+    /** Starts working on the queue. A running sync picks up new entries by itself. */
+    private fun kick(context: Context, trigger: String) {
+        if (SyncManager.current.value != null) return
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInputData(workDataOf(SyncWorker.KEY_TRIGGER to trigger))
-            .setConstraints(constraints(Settings(context), trigger == SyncWorker.TRIGGER_MANUAL))
+            .setConstraints(connected)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, policy, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
     }
 
-    fun syncNow(context: Context) {
-        Settings(context).paused = false
-        if (!SyncRunner.running.value) enqueue(context, SyncWorker.TRIGGER_MANUAL, ExistingWorkPolicy.REPLACE)
+    /** Also resumes a paused module. */
+    fun syncNow(context: Context, profileId: String) {
+        val profiles = Profiles.get(context)
+        profiles.update(profileId) { it.copy(paused = false) }
+        if (profiles.get(profileId)?.ready != true) return
+        if (SyncManager.current.value == profileId) return
+        SyncManager.request(context, profileId, manual = true)
+        kick(context, SyncWorker.TRIGGER_MANUAL)
+    }
+
+    fun syncAll(context: Context) {
+        Profiles.get(context).all.value.filter { it.ready && !it.paused }.forEach {
+            if (SyncManager.current.value != it.id) SyncManager.request(context, it.id, manual = true)
+        }
+        kick(context, SyncWorker.TRIGGER_MANUAL)
     }
 
     fun syncOnLaunch(context: Context) {
-        val settings = Settings(context)
-        if (settings.autoSync && !settings.paused && !SyncRunner.running.value) {
-            enqueue(context, SyncWorker.TRIGGER_LAUNCH, ExistingWorkPolicy.REPLACE)
+        if (Profiles.get(context).all.value.any { it.ready && it.autoSync && !it.paused }) {
+            kick(context, SyncWorker.TRIGGER_LAUNCH)
         }
     }
 
-    /** Stops the transfer but keeps the partial upload for later. */
-    fun pause(context: Context) {
-        Settings(context).paused = true
-        if (SyncRunner.running.value) SyncRunner.stop(StopReason.PAUSE)
-        else WorkManager.getInstance(context).cancelUniqueWork(NOW)
+    /** Stops the module but keeps its partial upload for later. */
+    fun pause(context: Context, profileId: String) {
+        Profiles.get(context).update(profileId) { it.copy(paused = true) }
+        SyncManager.remove(context, profileId)
+        SyncManager.stop(StopReason.PAUSE, profileId)
     }
 
-    /** Ends this sync and removes the unfinished upload. Automatic sync stays as configured. */
-    fun cancel(context: Context) {
-        Settings(context).paused = false
-        if (SyncRunner.running.value) SyncRunner.stop(StopReason.CANCEL)
-        else WorkManager.getInstance(context).cancelUniqueWork(NOW)
+    /** Ends this module's sync and removes its unfinished upload. */
+    fun cancel(context: Context, profileId: String) {
+        Profiles.get(context).update(profileId) { it.copy(paused = false) }
+        SyncManager.remove(context, profileId)
+        SyncManager.stop(StopReason.CANCEL, profileId)
     }
 
-    /** Call at startup and whenever automation settings change. */
+    fun cancelAll(context: Context) {
+        SyncManager.load(context)
+        SyncManager.queue.value.forEach { SyncManager.remove(context, it.profileId) }
+        SyncManager.stop(StopReason.CANCEL)
+        if (SyncManager.current.value == null) WorkManager.getInstance(context).cancelUniqueWork(NOW)
+    }
+
+    /** Call at startup and whenever a module's automation settings change. */
     fun applyPeriodic(context: Context) {
-        val settings = Settings(context)
         val manager = WorkManager.getInstance(context)
-        if (!settings.autoSync) {
-            manager.cancelUniqueWork(PERIODIC)
-            return
+        manager.cancelUniqueWork(OLD_PERIODIC)
+        for (profile in Profiles.get(context).all.value) {
+            if (!profile.ready || !profile.autoSync) {
+                manager.cancelUniqueWork(periodicName(profile.id))
+                continue
+            }
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(profile.intervalMinutes.toLong(), TimeUnit.MINUTES)
+                .setInputData(
+                    workDataOf(
+                        SyncWorker.KEY_TRIGGER to SyncWorker.TRIGGER_PERIODIC,
+                        SyncWorker.KEY_PROFILE to profile.id
+                    )
+                )
+                .setConstraints(connected)
+                .build()
+            manager.enqueueUniquePeriodicWork(periodicName(profile.id), ExistingPeriodicWorkPolicy.UPDATE, request)
         }
-        val request = PeriodicWorkRequestBuilder<SyncWorker>(settings.intervalMinutes.toLong(), TimeUnit.MINUTES)
-            .setInputData(workDataOf(SyncWorker.KEY_TRIGGER to SyncWorker.TRIGGER_PERIODIC))
-            .setConstraints(constraints(settings, manual = false))
-            .build()
-        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
+    }
+
+    fun forget(context: Context, profileId: String) {
+        cancel(context, profileId)
+        WorkManager.getInstance(context).cancelUniqueWork(periodicName(profileId))
     }
 }
