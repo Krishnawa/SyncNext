@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       LC_ALL: C.UTF-8
     steps:
@@ -25,7 +25,7 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -f $T/client
           cp $T/client.pub $T/auth
           printf '%s\n' "Port 2222" "ListenAddress 127.0.0.1" "HostKey $T/hostkey" \
-            "AuthorizedKeysFile $T/auth" "StrictModes no" "PidFile $T/pid" \
+            "AuthorizedKeysFile $T/auth" "StrictModes no" "PidFile $T/pid" "PerSourcePenalties no" \
             "Subsystem sftp internal-sftp" > $T/sshd_config
           /usr/sbin/sshd -f $T/sshd_config -E $T/sshd.log
           echo "SFTP_TEST_PORT=2222" >> $GITHUB_ENV
