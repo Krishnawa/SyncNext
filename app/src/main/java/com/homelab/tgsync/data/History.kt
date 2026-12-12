@@ -1,73 +1,107 @@
 package com.homelab.tgsync.data
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.homelab.tgsync.core.HistoryRecord
 import com.homelab.tgsync.core.HistoryStore
-import com.homelab.tgsync.core.Status
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-
-data class HistoryEntry(val time: Long, val name: String, val size: Long, val status: Status, val message: String)
+import com.homelab.tgsync.core.Prior
+import kotlinx.coroutines.flow.Flow
 
 /** One row per file and destination; the latest outcome replaces the earlier one. */
-class History private constructor(context: Context) :
-    SQLiteOpenHelper(context, "history.db", null, 1), HistoryStore {
+@Entity(
+    tableName = "history",
+    primaryKeys = ["destination", "name", "size"],
+    indices = [Index(value = ["destination", "sha256"])]
+)
+data class HistoryEntity(
+    val destination: String,
+    /** Path inside the source folder. */
+    val name: String,
+    val size: Long,
+    val status: String,
+    val message: String,
+    val time: Long,
+    @ColumnInfo(defaultValue = "movies") val moduleId: String,
+    @ColumnInfo(defaultValue = "0") val mtime: Long,
+    @ColumnInfo(defaultValue = "") val sha256: String
+)
 
-    private val changes = MutableStateFlow(0)
-    val revision = changes.asStateFlow()
+data class Totals(val moduleId: String, val files: Long, val bytes: Long)
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            "CREATE TABLE history (destination TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, " +
-                "status TEXT NOT NULL, message TEXT NOT NULL, time INTEGER NOT NULL, " +
-                "PRIMARY KEY (destination, name, size))"
-        )
-    }
+private const val DONE = "('UPLOADED','ON_SERVER','DUPLICATE')"
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history WHERE destination = :destination AND name = :name AND size = :size AND status IN $DONE")
+    fun find(destination: String, name: String, size: Long): HistoryEntity?
 
-    override fun isDone(destination: String, name: String, size: Long): Boolean =
-        readableDatabase.rawQuery(
-            "SELECT 1 FROM history WHERE destination=? AND name=? AND size=? AND status IN ('UPLOADED','ON_SERVER')",
-            arrayOf(destination, name, size.toString())
-        ).use { it.moveToFirst() }
+    @Query("SELECT COUNT(*) FROM history WHERE destination = :destination AND sha256 = :sha256 AND status IN $DONE")
+    fun countContent(destination: String, sha256: String): Int
 
-    override fun add(destination: String, name: String, size: Long, status: Status, message: String) {
-        val row = ContentValues().apply {
-            put("destination", destination)
-            put("name", name)
-            put("size", size)
-            put("status", status.name)
-            put("message", message)
-            put("time", System.currentTimeMillis())
-        }
-        writableDatabase.insertWithOnConflict("history", null, row, SQLiteDatabase.CONFLICT_REPLACE)
-        changes.value++
-    }
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun put(entry: HistoryEntity)
 
-    fun recent(limit: Int = 500): List<HistoryEntry> =
-        readableDatabase.rawQuery(
-            "SELECT time, name, size, status, message FROM history ORDER BY time DESC LIMIT $limit", null
-        ).use { c ->
-            buildList {
-                while (c.moveToNext()) {
-                    add(HistoryEntry(c.getLong(0), c.getString(1), c.getLong(2), Status.valueOf(c.getString(3)), c.getString(4)))
-                }
+    @Query("SELECT * FROM history ORDER BY time DESC LIMIT :limit")
+    fun recent(limit: Int): Flow<List<HistoryEntity>>
+
+    @Query("SELECT moduleId, COUNT(*) AS files, SUM(size) AS bytes FROM history WHERE status IN ('UPLOADED','ON_SERVER') GROUP BY moduleId")
+    fun totals(): Flow<List<Totals>>
+
+    @Query("DELETE FROM history WHERE moduleId = :moduleId")
+    fun clear(moduleId: String)
+}
+
+@Database(entities = [HistoryEntity::class], version = 2, exportSchema = false)
+abstract class HistoryDatabase : RoomDatabase() {
+    abstract fun dao(): HistoryDao
+
+    companion object {
+        /** Version 1 was written with SQLiteOpenHelper. Its rows are all movies. */
+        val FROM_V1 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE history ADD COLUMN moduleId TEXT NOT NULL DEFAULT 'movies'")
+                db.execSQL("ALTER TABLE history ADD COLUMN mtime INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE history ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_history_destination_sha256 ON history (destination, sha256)"
+                )
             }
         }
 
-    /** Forgetting the history lets files that are no longer on the server be uploaded again. */
-    fun clear() {
-        writableDatabase.delete("history", null, null)
-        changes.value++
-    }
+        fun open(context: Context, name: String = "history.db"): HistoryDatabase =
+            Room.databaseBuilder(context.applicationContext, HistoryDatabase::class.java, name)
+                .addMigrations(FROM_V1)
+                .build()
 
-    companion object {
-        @Volatile private var instance: History? = null
-        fun get(context: Context): History = instance ?: synchronized(this) {
-            instance ?: History(context.applicationContext).also { instance = it }
+        @Volatile private var instance: HistoryDatabase? = null
+        fun get(context: Context): HistoryDatabase = instance ?: synchronized(this) {
+            instance ?: open(context).also { instance = it }
         }
     }
+}
+
+/** The engine's view of history for one module. Call only off the main thread. */
+class ModuleHistory(private val dao: HistoryDao, private val moduleId: String) : HistoryStore {
+    override fun find(destination: String, path: String, size: Long): Prior? =
+        dao.find(destination, path, size)?.let { Prior(it.mtime, it.sha256) }
+
+    override fun hasContent(destination: String, sha256: String) = dao.countContent(destination, sha256) > 0
+
+    override fun add(record: HistoryRecord) = dao.put(
+        HistoryEntity(
+            record.destination, record.path, record.size, record.status.name, record.message,
+            System.currentTimeMillis(), moduleId, record.modified, record.sha256
+        )
+    )
 }

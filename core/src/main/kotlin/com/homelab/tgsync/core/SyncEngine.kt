@@ -12,17 +12,18 @@ private class Stopped : Exception()
 private class PermanentFailure(message: String) : Exception(message)
 
 /**
- * Uploads new videos to the server. Guarantees:
+ * The one engine used by every module. Guarantees:
  *  - source files are only read
- *  - data goes to a hidden ".part" file and is renamed only once complete
+ *  - data goes to a hidden ".part" file and is renamed only once complete (and checksum-verified)
  *  - an existing server file is never overwritten
  */
 class SyncEngine(
-    private val config: ServerConfig,
+    private val options: SyncOptions,
     private val history: HistoryStore,
     private val control: SyncControl,
+    private val connector: () -> SftpRemote,
     private val onProgress: (Progress) -> Unit = {},
-    private val connector: (ServerConfig) -> SftpRemote = { SftpRemote.connect(it) },
+    private val onQueue: (List<QueueItem>) -> Unit = {},
     private val minAgeMillis: Long = 60_000,
     private val retryDelaysMillis: List<Long> = listOf(2_000, 8_000, 20_000)
 ) {
@@ -31,6 +32,8 @@ class SyncEngine(
     private var lastEmit = 0L
     private val samples = ArrayDeque<Pair<Long, Long>>() // time, bytes actually transferred
     private var transferred = 0L
+    private val queue = mutableListOf<QueueItem>()
+    private val hashes = HashMap<String, String>()
 
     private fun emit(force: Boolean = true, change: Progress.() -> Progress) {
         progress = progress.change()
@@ -41,11 +44,19 @@ class SyncEngine(
         }
     }
 
+    private fun mark(index: Int, state: ItemState) {
+        queue[index] = queue[index].copy(state = state)
+        onQueue(queue.toList())
+    }
+
     private fun checkStop() {
         if (control.reason != null) throw Stopped()
     }
 
-    private fun session(): SftpRemote = remote ?: connector(config).also { remote = it }
+    private fun session(): SftpRemote = remote ?: connector().also {
+        remote = it
+        emit { copy(via = it.endpoint.label) }
+    }
 
     private fun disconnect() {
         remote?.close()
@@ -53,23 +64,23 @@ class SyncEngine(
     }
 
     fun run(files: List<SourceFile>): SyncResult {
-        val videos = files.filter { VideoFilter.isVideo(it.name) }.sortedBy { it.lastModified }
-        progress = Progress(Phase.SCANNING, found = videos.size, totalBytes = videos.sumOf { it.size })
+        val matching = files.filter { options.filter.accepts(it.name) }.sortedBy { it.lastModified }
+        progress = Progress(Phase.SCANNING, found = matching.size, totalBytes = matching.sumOf { it.size })
         onProgress(progress)
         var error: String? = null
         var retryable = false
         try {
             emit { copy(phase = Phase.CONNECTING) }
             withRetries { session() }
-            if (!withRetries { session().isDirectory(config.remoteDir) }) {
-                throw PermanentFailure("The folder ${config.remoteDir} does not exist on the server.")
-            }
-            val pending = plan(videos)
+            ensureRoot()
+            val pending = plan(matching)
             emit { copy(overallTotal = pending.sumOf { it.size }) }
+            queue.addAll(pending.map { QueueItem(it.relativePath, it.size, ItemState.WAITING) })
+            onQueue(queue.toList())
             var finishedBytes = 0L
-            for (file in pending) {
+            for ((index, file) in pending.withIndex()) {
                 checkStop()
-                upload(file, finishedBytes)
+                upload(index, file, finishedBytes)
                 finishedBytes += file.size
                 emit { copy(overallSent = finishedBytes) }
             }
@@ -89,82 +100,176 @@ class SyncEngine(
         return SyncResult(progress, error, retryable, control.reason)
     }
 
-    /** Decides which videos need uploading. */
-    private fun plan(videos: List<SourceFile>): List<SourceFile> {
+    private fun ensureRoot() {
+        try {
+            withRetries { session().makeDirectories(options.remoteDir) }
+        } catch (e: SftpException) {
+            throw PermanentFailure(
+                "The folder ${options.remoteDir} does not exist on the server and could not be created. " +
+                    describeError(e)
+            )
+        }
+    }
+
+    private fun remember(file: SourceFile, status: Status, message: String) = history.add(
+        HistoryRecord(
+            options.destination, file.relativePath, file.size, file.lastModified,
+            hashes[file.relativePath].orEmpty(), status, message
+        )
+    )
+
+    private fun targetOf(file: SourceFile): String {
+        val relative = file.targetPath()
+        if (relative.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
+            throw PermanentFailure("Unsafe destination path: $relative")
+        }
+        return options.path(relative)
+    }
+
+    private fun localHash(file: SourceFile): String = hashes.getOrPut(file.relativePath) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val input = try {
+            file.open(0)
+        } catch (e: Exception) {
+            throw PermanentFailure("Cannot read the file on the tablet: ${e.message}")
+        }
+        input.use {
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                checkStop()
+                val n = try {
+                    it.read(buffer)
+                } catch (e: IOException) {
+                    throw PermanentFailure("Cannot read the file on the tablet: ${e.message}")
+                }
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        sha256Hex(digest)
+    }
+
+    private fun remoteHash(path: String): String =
+        session().sha256(path) { control.reason != null } ?: throw Stopped()
+
+    /** Decides which files need uploading. */
+    private fun plan(files: List<SourceFile>): List<SourceFile> {
         emit { copy(phase = Phase.CHECKING) }
-        val dest = config.destinationKey
         val pending = mutableListOf<SourceFile>()
-        for (file in videos) {
+        for (file in files) {
             checkStop()
-            if (history.isDone(dest, file.name, file.size)) {
-                emit(false) { copy(skipped = skipped + 1) }
-                continue
+            try {
+                if (needsUpload(file)) pending += file else emit(false) { copy(skipped = skipped + 1) }
+            } catch (e: PermanentFailure) {
+                // One unreadable file must not stop the others.
+                remember(file, Status.FAILED, e.message!!)
+                emit { copy(failed = failed + 1, message = "${file.name}: ${e.message}") }
+            } catch (e: SftpException) {
+                if (isTransient(e)) throw e
+                val reason = describeError(e)
+                remember(file, Status.FAILED, reason)
+                emit { copy(failed = failed + 1, message = "${file.name}: $reason") }
             }
-            // Still being written? Leave it for a later run.
-            val now = file.refresh()
-            if (now == null || file.size <= 0 || now.first != file.size || now.second != file.lastModified ||
-                System.currentTimeMillis() - file.lastModified < minAgeMillis
-            ) {
-                emit(false) { copy(skipped = skipped + 1) }
-                continue
-            }
-            val existing = withRetries { session().size(config.path(file.name)) }
-            if (existing == null) pending += file else recordExisting(file, existing)
         }
         return pending
     }
 
-    private fun recordExisting(file: SourceFile, serverSize: Long) {
-        val dest = config.destinationKey
-        if (serverSize == file.size) {
-            history.add(dest, file.name, file.size, Status.ON_SERVER, "Already on the server")
-        } else {
-            history.add(
-                dest, file.name, file.size, Status.CONFLICT,
-                "A different file with this name is on the server ($serverSize bytes). Not overwritten."
-            )
-        }
-        emit { copy(skipped = skipped + 1) }
+    private fun needsUpload(file: SourceFile): Boolean {
+        val prior = history.find(options.destination, file.relativePath, file.size)
+        if (prior != null && (prior.modified == 0L || prior.modified == file.lastModified)) return false
+        // Still being written? Leave it for a later run.
+        val now = file.refresh()
+        if (now == null || file.size <= 0 || now.first != file.size || now.second != file.lastModified ||
+            System.currentTimeMillis() - file.lastModified < minAgeMillis
+        ) return false
+        // Touched since it was synced, but is the content the same?
+        if (prior != null && prior.sha256.isNotEmpty() && localHash(file) == prior.sha256) return false
+
+        val target = targetOf(file)
+        val existing = withRetries { session().size(target) } ?: return true
+        recordExisting(file, target, existing)
+        return false
     }
 
-    private fun upload(file: SourceFile, finishedBytes: Long) {
-        val dest = config.destinationKey
-        val target = config.path(file.name)
-        val temp = config.path(tempName(file))
+    /** A file is already at the destination. It stays exactly as it is. */
+    private fun recordExisting(file: SourceFile, target: String, serverSize: Long) {
+        if (serverSize != file.size) {
+            remember(file, Status.CONFLICT,
+                "A different file with this name is on the server ($serverSize bytes). Not overwritten.")
+            return
+        }
+        if (options.verifyChecksum) {
+            emit { copy(phase = Phase.VERIFYING, currentName = file.name) }
+            val local = localHash(file)
+            val same = withRetries { remoteHash(target) } == local
+            emit(false) { copy(phase = Phase.CHECKING, currentName = "") }
+            if (!same) {
+                remember(file, Status.CONFLICT,
+                    "A file with this name and size but different content is on the server. Not overwritten.")
+                return
+            }
+        }
+        remember(file, Status.ON_SERVER, "Already on the server")
+    }
+
+    private fun upload(index: Int, file: SourceFile, finishedBytes: Long) {
+        var temp: String? = null
         samples.clear()
         emit {
             copy(phase = Phase.UPLOADING, currentName = file.name, fileSent = 0, fileSize = file.size,
                 bytesPerSecond = 0, etaSeconds = null, message = "")
         }
+        mark(index, ItemState.ACTIVE)
         try {
-            withRetries { transfer(file, temp, target, finishedBytes) }
-        } catch (e: Stopped) {
-            if (control.reason == StopReason.CANCEL) {
-                // Remove only our own partial file. Pause and system stops keep it for resuming.
-                runCatching { disconnect(); session().delete(temp) }
+            if (options.skipDuplicateContent &&
+                history.hasContent(options.destination, localHash(file))
+            ) {
+                remember(file, Status.DUPLICATE, "Identical content was already synchronized")
+                emit { copy(skipped = skipped + 1) }
+                mark(index, ItemState.SKIPPED)
+                return
             }
+            val target = targetOf(file)
+            val part = "${target.substringBeforeLast('/')}/${tempName(file)}"
+            temp = part
+            val uploaded = withRetries { transfer(file, part, target, finishedBytes) }
+            mark(index, if (uploaded) ItemState.UPLOADED else ItemState.SKIPPED)
+        } catch (e: Stopped) {
+            if (control.reason == StopReason.CANCEL && temp != null) {
+                // Remove only our own partial file. Pause and system stops keep it for resuming.
+                runCatching { disconnect(); session().delete(temp!!) }
+            }
+            mark(index, ItemState.WAITING)
             throw e
         } catch (e: Exception) {
             if (control.reason != null) throw Stopped()
             val reason = describeError(e)
-            history.add(dest, file.name, file.size, Status.FAILED, reason)
+            remember(file, Status.FAILED, reason)
             emit { copy(failed = failed + 1, message = "${file.name}: $reason") }
+            mark(index, ItemState.FAILED)
             // If the server is gone there is no point trying the remaining files.
             if (isTransient(e)) throw e
         }
     }
 
-    private fun transfer(file: SourceFile, temp: String, target: String, finishedBytes: Long) {
+    /** Returns false if the file turned out to be on the server already. */
+    private fun transfer(file: SourceFile, temp: String, target: String, finishedBytes: Long): Boolean {
         val sftp = session()
-        val dest = config.destinationKey
+        val directory = target.substringBeforeLast('/')
         sftp.size(target)?.let {
-            recordExisting(file, it)
-            sftp.delete(temp)
-            return
+            recordExisting(file, target, it)
+            session().delete(temp)
+            emit { copy(skipped = skipped + 1) }
+            return false
         }
+        val expected = if (options.verifyChecksum) {
+            emit { copy(phase = Phase.VERIFYING) }
+            localHash(file)
+        } else null
+        sftp.makeDirectories(directory)
         var offset = resumeOffset(sftp, file, temp)
-        sftp.freeBytes(config.remoteDir)?.let {
-            if (it < file.size - offset) throw PermanentFailure("Not enough free space on the server.")
+        sftp.volume(directory)?.let {
+            if (it.freeBytes < file.size - offset) throw PermanentFailure("Not enough free space on the server.")
         }
         emit {
             copy(phase = Phase.UPLOADING, fileSent = offset, overallSent = finishedBytes + offset, message = "")
@@ -178,7 +283,7 @@ class SyncEngine(
             counting(source, file.size - offset) { count ->
                 offset += count
                 transferred += count
-                updateSpeed(file, offset, finishedBytes)
+                updateSpeed(offset, finishedBytes)
             }.use { sftp.write(temp, it, append = offset > 0) }
         }
         checkStop()
@@ -188,21 +293,26 @@ class SyncEngine(
             throw PermanentFailure("The file changed while uploading. It will be tried again next time.")
         }
         if (written != file.size) throw IOException("Incomplete upload: $written of ${file.size} bytes")
+        if (expected != null) {
+            emit { copy(phase = Phase.VERIFYING, bytesPerSecond = 0, etaSeconds = null) }
+            if (remoteHash(temp) != expected) {
+                sftp.delete(temp)
+                throw IOException("Checksum mismatch after upload")
+            }
+        }
 
+        sftp.setModified(temp, file.lastModified)
         sftp.makeReadable(temp)
-        // Check again: something else may have created the target during a long upload.
-        sftp.size(target)?.let {
-            recordExisting(file, it)
-            sftp.delete(temp)
-            return
-        }
+        // Never replaces: something else may have created the target during a long upload.
         if (!sftp.publish(temp, target)) {
-            recordExisting(file, sftp.size(target) ?: -1)
-            sftp.delete(temp)
-            return
+            recordExisting(file, target, sftp.size(target) ?: -1)
+            session().delete(temp)
+            emit { copy(skipped = skipped + 1) }
+            return false
         }
-        history.add(dest, file.name, file.size, Status.UPLOADED, "Uploaded")
+        remember(file, Status.UPLOADED, "Uploaded")
         emit { copy(uploaded = uploaded + 1, fileSent = file.size) }
+        return true
     }
 
     /** How much of an earlier partial upload can be kept. Its tail is compared with the source. */
@@ -225,7 +335,7 @@ class SyncEngine(
         return 0
     }
 
-    private fun updateSpeed(file: SourceFile, sent: Long, finishedBytes: Long) {
+    private fun updateSpeed(sent: Long, finishedBytes: Long) {
         val now = System.currentTimeMillis()
         if (samples.isEmpty() || now - samples.last().first >= 250) samples.addLast(now to transferred)
         while (samples.size > 2 && now - samples.first().first > 5_000) samples.removeFirst()
@@ -258,13 +368,11 @@ class SyncEngine(
             }
         }
 
-    private fun isTransient(e: Throwable): Boolean = when {
-        e is PermanentFailure || e is UntrustedHostException -> false
-        e is SftpException -> e.id != ChannelSftp.SSH_FX_PERMISSION_DENIED &&
+    private fun isTransient(e: Throwable): Boolean = when (e) {
+        is PermanentFailure, is UntrustedHostException -> false
+        is SftpException -> e.id != ChannelSftp.SSH_FX_PERMISSION_DENIED &&
             e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE
-        e is JSchException -> e.message.orEmpty().let {
-            "Auth" !in it && "privatekey" !in it && "USERAUTH" !in it
-        }
+        is JSchException -> !isLoginProblem(e)
         else -> e is IOException
     }
 
@@ -279,8 +387,8 @@ class SyncEngine(
                 throw e
             } catch (e: Exception) {
                 checkStop()
-                disconnect()
                 if (!isTransient(e) || attempt >= retryDelaysMillis.size) throw e
+                disconnect()
                 val delay = retryDelaysMillis[attempt++]
                 emit { copy(phase = Phase.RETRYING, bytesPerSecond = 0, etaSeconds = null,
                     message = "${describeError(e)} Retrying ($attempt/${retryDelaysMillis.size})...") }
@@ -297,7 +405,7 @@ class SyncEngine(
         /** Stable per source file, so an interrupted upload is found again. Hidden from Jellyfin. */
         fun tempName(file: SourceFile): String {
             val hash = MessageDigest.getInstance("SHA-1")
-                .digest("${file.name}|${file.size}|${file.lastModified}".toByteArray())
+                .digest("${file.relativePath}|${file.size}|${file.lastModified}".toByteArray())
                 .joinToString("") { "%02x".format(it) }
             return ".tgsync-$hash.part"
         }

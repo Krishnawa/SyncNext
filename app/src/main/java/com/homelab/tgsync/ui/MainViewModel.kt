@@ -8,144 +8,245 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.homelab.tgsync.core.FolderStats
+import com.homelab.tgsync.core.ModuleType
 import com.homelab.tgsync.core.SftpRemote
 import com.homelab.tgsync.core.UntrustedHostException
+import com.homelab.tgsync.core.Volume
 import com.homelab.tgsync.core.describeError
-import com.homelab.tgsync.data.History
-import com.homelab.tgsync.data.HistoryEntry
+import com.homelab.tgsync.data.ALL_PHOTOS
+import com.homelab.tgsync.data.ConnectionMode
+import com.homelab.tgsync.data.HistoryDatabase
+import com.homelab.tgsync.data.HistoryEntity
+import com.homelab.tgsync.data.Profile
+import com.homelab.tgsync.data.Profiles
 import com.homelab.tgsync.data.Settings
+import com.homelab.tgsync.data.Sources
+import com.homelab.tgsync.data.Totals
 import com.homelab.tgsync.sync.Scheduler
-import com.homelab.tgsync.sync.SyncRunner
+import com.homelab.tgsync.sync.SyncManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The server form as typed, before saving. */
 data class ServerForm(
+    val serverName: String,
     val host: String,
+    val tailscaleHost: String,
+    val magicDnsHost: String,
+    val mode: ConnectionMode,
     val port: String,
     val username: String,
-    val remoteDir: String,
     val useKey: Boolean,
     val password: String,
     val privateKey: String,
     val passphrase: String
 )
 
+sealed interface ServerState {
+    data object NotConfigured : ServerState
+    data object Checking : ServerState
+    data class Online(val via: String, val host: String, val volume: Volume?) : ServerState
+    data class Offline(val reason: String) : ServerState
+}
+
+data class FolderUsage(val name: String, val dir: String, val stats: FolderStats?, val volume: Volume?)
+
+data class StorageState(
+    val loading: Boolean = false,
+    val folders: List<FolderUsage> = emptyList(),
+    val error: String? = null,
+    val checkedAt: Long = 0
+)
+
+data class ScanResult(val files: Int, val bytes: Long, val thumbnails: List<Uri>)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app)
-    private val history = History.get(app)
+    private val store = Profiles.get(app)
+    private val dao = HistoryDatabase.get(app).dao()
 
-    val progress = SyncRunner.progress
-    val running = SyncRunner.running
+    val profiles = store.all
+    val progress = SyncManager.progress
+    val current = SyncManager.current
+    val queue = SyncManager.queue
+    val items = SyncManager.items
+    val last = SyncManager.last
+    val history = dao.recent(500).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<HistoryEntity>())
+    val totals = dao.totals().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<Totals>())
 
-    private val entriesState = MutableStateFlow<List<HistoryEntry>>(emptyList())
-    val entries = entriesState.asStateFlow()
-
-    var folderUri by mutableStateOf(settings.folderUri)
+    var server by mutableStateOf<ServerState>(ServerState.NotConfigured)
         private set
-    var paused by mutableStateOf(settings.paused)
+    var storage by mutableStateOf(StorageState())
         private set
-    var autoSync by mutableStateOf(settings.autoSync)
+    var scans by mutableStateOf<Map<String, ScanResult>>(emptyMap())
         private set
-    var intervalMinutes by mutableStateOf(settings.intervalMinutes)
-        private set
-    var allowMobile by mutableStateOf(settings.allowMobile)
-        private set
-
-    var form by mutableStateOf(
-        with(settings) {
-            ServerForm(host, port.toString(), username, remoteDir, useKey, password, privateKey, passphrase)
-        }
-    )
-    var serverSummary by mutableStateOf(summary())
-        private set
+    var form by mutableStateOf(readForm())
     var message by mutableStateOf<String?>(null)
     var untrusted by mutableStateOf<UntrustedHostException?>(null)
     var testing by mutableStateOf(false)
         private set
 
     init {
-        viewModelScope.launch {
-            history.revision.collect { entriesState.value = withContext(Dispatchers.IO) { history.recent() } }
-        }
+        SyncManager.load(app)
     }
 
-    private fun summary() = "${settings.username}@${settings.host}:${settings.port} → ${settings.remoteDir}"
-
-    /** Pause can also come from the notification. */
-    fun refresh() {
-        paused = settings.paused
+    private fun readForm() = with(settings) {
+        ServerForm(
+            serverName, host, tailscaleHost, magicDnsHost, connectionMode, port.toString(), username,
+            useKey, password, privateKey, passphrase
+        )
     }
 
-    fun syncNow() {
-        if (folderUri == null) {
-            message = "Choose the Telegram folder in Settings first."
+    private val configured get() = settings.hasCredentials && settings.trustedFingerprints.isNotEmpty()
+
+    fun refreshServer() {
+        if (server == ServerState.Checking) return
+        if (!configured) {
+            server = ServerState.NotConfigured
             return
         }
-        Scheduler.syncNow(getApplication())
-        refresh()
-    }
-
-    fun pause() {
-        Scheduler.pause(getApplication())
-        refresh()
-    }
-
-    fun cancel() {
-        Scheduler.cancel(getApplication())
-        refresh()
-    }
-
-    fun scan() {
+        server = ServerState.Checking
         viewModelScope.launch {
-            message = try {
-                val count = SyncRunner.scanOnly(getApplication())
-                if (count == 0) "No video files found in the selected folder." else null
-            } catch (e: Exception) {
-                e.message ?: "Scan failed."
+            server = withContext(Dispatchers.IO) {
+                try {
+                    SftpRemote.connect(settings.serverConfig()).use { remote ->
+                        val movies = profiles.value.firstOrNull()?.remoteDir ?: ModuleType.MOVIES.defaultRemoteDir
+                        ServerState.Online(remote.endpoint.label, remote.endpoint.host, remote.volume(movies))
+                    }
+                } catch (e: Exception) {
+                    ServerState.Offline(describeError(e))
+                }
             }
         }
     }
 
-    fun setFolder(uri: Uri) {
+    /** Disk space and folder sizes, read over SFTP. Nothing on the server is changed. */
+    fun refreshStorage() {
+        if (storage.loading) return
+        if (!configured) {
+            storage = StorageState(error = "Set up the server and test the connection first.")
+            return
+        }
+        storage = storage.copy(loading = true, error = null)
+        val modules = profiles.value
+        viewModelScope.launch {
+            storage = withContext(Dispatchers.IO) {
+                try {
+                    SftpRemote.connect(settings.serverConfig()).use { remote ->
+                        val folders = modules.map {
+                            FolderUsage(it.name, it.remoteDir, remote.folderStats(it.remoteDir), remote.volume(it.remoteDir))
+                        }
+                        StorageState(folders = folders, checkedAt = System.currentTimeMillis())
+                    }
+                } catch (e: Exception) {
+                    storage.copy(loading = false, error = describeError(e))
+                }
+            }
+        }
+    }
+
+    fun update(id: String, change: (Profile) -> Profile) {
+        store.update(id, change)
+        Scheduler.applyPeriodic(getApplication())
+    }
+
+    fun setFolder(id: String, uri: Uri) {
         getApplication<Application>().contentResolver
             .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        settings.folderUri = uri.toString()
-        folderUri = settings.folderUri
-        scan()
+        update(id) { it.copy(folderUri = uri.toString()) }
+        scan(id)
+    }
+
+    fun useAllPhotos(id: String) {
+        update(id) { it.copy(folderUri = ALL_PHOTOS) }
+        scan(id)
+    }
+
+    fun addProfile(name: String): String = store.addCustom(name).id
+
+    fun deleteProfile(id: String) {
+        Scheduler.forget(getApplication(), id)
+        store.remove(id)
+    }
+
+    fun scan(id: String) {
+        val profile = store.get(id) ?: return
+        viewModelScope.launch {
+            try {
+                val files = withContext(Dispatchers.IO) { Sources.scan(getApplication(), profile) }
+                scans = scans + (id to ScanResult(
+                    files.size, files.sumOf { it.size },
+                    if (profile.type == ModuleType.PHOTOS) {
+                        files.sortedByDescending { it.lastModified }.take(30).map { it.uri }
+                    } else emptyList()
+                ))
+                if (files.isEmpty()) message = "No matching files found in the ${profile.name} source."
+            } catch (e: Exception) {
+                message = e.message ?: "Scan failed."
+            }
+        }
+    }
+
+    fun syncNow(id: String) {
+        if (store.get(id)?.folderUri == null) message = "Choose a source folder first."
+        Scheduler.syncNow(getApplication(), id)
+    }
+
+    fun syncAll() {
+        if (profiles.value.none { it.ready }) message = "Choose a source folder for at least one module first."
+        Scheduler.syncAll(getApplication())
+    }
+
+    fun pause(id: String) = Scheduler.pause(getApplication(), id)
+    fun cancel(id: String) = Scheduler.cancel(getApplication(), id)
+    fun cancelAll() = Scheduler.cancelAll(getApplication())
+
+    fun clearHistory(moduleId: String) {
+        viewModelScope.launch(Dispatchers.IO) { dao.clear(moduleId) }
     }
 
     fun saveServer(): Boolean {
         val f = form
         val port = f.port.toIntOrNull()
-        if (f.host.isBlank() || f.username.isBlank() || port == null || port !in 1..65535 ||
-            !f.remoteDir.startsWith("/")
-        ) {
-            message = "Check the settings: host and username are required, port must be 1-65535, " +
-                "and the folder must start with /."
+        val hosts = listOf(f.host, f.tailscaleHost, f.magicDnsHost).map { it.trim() }.filter { it.isNotEmpty() }
+        val problem = when {
+            f.host.isBlank() || f.username.isBlank() -> "The local address and username are required."
+            port == null || port !in 1..65535 -> "The port must be between 1 and 65535."
+            hosts.any { !Settings.isPrivateAddress(it) } ->
+                "That is a public internet address. Use your LAN or Tailscale address, and do not expose SSH to the internet."
+            else -> null
+        }
+        if (problem != null) {
+            message = problem
             return false
         }
+        settings.serverName = f.serverName.ifBlank { "homelab" }
         settings.host = f.host
-        settings.port = port
+        settings.tailscaleHost = f.tailscaleHost
+        settings.magicDnsHost = f.magicDnsHost
+        settings.connectionMode = f.mode
+        settings.port = port!!
         settings.username = f.username
-        settings.remoteDir = f.remoteDir
         settings.useKey = f.useKey
         settings.password = f.password
         settings.privateKey = f.privateKey
         settings.passphrase = f.passphrase
-        serverSummary = summary()
         return true
     }
 
     fun testConnection() {
         if (testing) return
         testing = true
+        val folders = profiles.value.filter { it.enabled }.map { it.remoteDir }
         viewModelScope.launch {
             try {
-                message = withContext(Dispatchers.IO) { SftpRemote.test(settings.serverConfig()) }
+                message = withContext(Dispatchers.IO) { SftpRemote.test(settings.serverConfig(), folders) }
+                server = ServerState.NotConfigured
+                refreshServer()
             } catch (e: UntrustedHostException) {
                 untrusted = e
             } catch (e: Exception) {
@@ -157,20 +258,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun trust(fingerprint: String) {
-        settings.trustedFingerprint = fingerprint
+        settings.trust(fingerprint)
         untrusted = null
         testConnection()
     }
-
-    fun setAutomation(auto: Boolean = autoSync, interval: Int = intervalMinutes, mobile: Boolean = allowMobile) {
-        settings.autoSync = auto
-        settings.intervalMinutes = interval
-        settings.allowMobile = mobile
-        autoSync = auto
-        intervalMinutes = interval
-        allowMobile = mobile
-        Scheduler.applyPeriodic(getApplication())
-    }
-
-    fun clearHistory() = history.clear()
 }

@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">Telegram Jellyfin Sync</string>
+    <string name="app_name">SyncNest</string>
+    <string name="tagline">Your personal cloud. Your files. Your server.</string>
 </resources>

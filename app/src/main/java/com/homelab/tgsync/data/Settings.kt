@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import com.homelab.tgsync.core.Endpoint
 import com.homelab.tgsync.core.ServerConfig
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -12,7 +13,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** AES-GCM with a key that never leaves the Android Keystore. */
+/** AES-GCM with a key that never leaves the Android Keystore. Same key alias as version 1. */
 private object Vault {
     private const val ALIAS = "tgsync-credentials"
 
@@ -45,27 +46,42 @@ private object Vault {
     }.getOrNull()
 }
 
+enum class ConnectionMode(val label: String) { AUTO("Automatic"), LOCAL("Local only"), TAILSCALE("Tailscale only") }
+
+/** Server and app settings. Keys written by version 1 keep their names so an update keeps them. */
 class Settings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     private fun text(key: String, default: String) = prefs.getString(key, default) ?: default
     private fun put(key: String, value: String) = prefs.edit { putString(key, value) }
+    private fun flag(key: String, default: Boolean) = prefs.getBoolean(key, default)
+    private fun setFlag(key: String, value: Boolean) = prefs.edit { putBoolean(key, value) }
 
+    var serverName: String
+        get() = text("serverName", "homelab")
+        set(v) = put("serverName", v.trim())
+    /** The local network address. Also identifies the server in the upload history. */
     var host: String
         get() = text("host", "192.168.1.200")
         set(v) = put("host", v.trim())
+    var tailscaleHost: String
+        get() = text("tailscaleHost", "100.119.122.92")
+        set(v) = put("tailscaleHost", v.trim())
+    var magicDnsHost: String
+        get() = text("magicDnsHost", "")
+        set(v) = put("magicDnsHost", v.trim())
+    var connectionMode: ConnectionMode
+        get() = ConnectionMode.entries.firstOrNull { it.name == text("connectionMode", "") } ?: ConnectionMode.AUTO
+        set(v) = put("connectionMode", v.name)
     var port: Int
         get() = prefs.getInt("port", 22)
         set(v) = prefs.edit { putInt("port", v) }
     var username: String
         get() = text("username", "my")
         set(v) = put("username", v.trim())
-    var remoteDir: String
-        get() = text("remoteDir", "/srv/media/Movies/")
-        set(v) = put("remoteDir", v.trim())
     var useKey: Boolean
-        get() = prefs.getBoolean("useKey", false)
-        set(v) = prefs.edit { putBoolean("useKey", v) }
+        get() = flag("useKey", false)
+        set(v) = setFlag("useKey", v)
 
     private fun secret(key: String) = prefs.getString(key, null)?.let { Vault.decrypt(it) }.orEmpty()
     private fun setSecret(key: String, value: String) = prefs.edit {
@@ -82,38 +98,75 @@ class Settings(context: Context) {
         get() = secret("passphrase")
         set(v) = setSecret("passphrase", v)
 
-    var folderUri: String?
-        get() = prefs.getString("folderUri", null)
-        set(v) = prefs.edit { putString("folderUri", v) }
-    var autoSync: Boolean
-        get() = prefs.getBoolean("autoSync", true)
-        set(v) = prefs.edit { putBoolean("autoSync", v) }
-    var intervalMinutes: Int
-        get() = prefs.getInt("intervalMinutes", 360)
-        set(v) = prefs.edit { putInt("intervalMinutes", v) }
-    var allowMobile: Boolean
-        get() = prefs.getBoolean("allowMobile", false)
-        set(v) = prefs.edit { putBoolean("allowMobile", v) }
-    var paused: Boolean
-        get() = prefs.getBoolean("paused", false)
-        set(v) = prefs.edit { putBoolean("paused", v) }
+    var notifyCompleted: Boolean
+        get() = flag("notifyCompleted", true)
+        set(v) = setFlag("notifyCompleted", v)
+    var notifyFailed: Boolean
+        get() = flag("notifyFailed", true)
+        set(v) = setFlag("notifyFailed", v)
 
-    /** Trust is remembered per server address. */
-    var trustedFingerprint: String?
-        get() = prefs.getString("fingerprint_$host:$port", null)
-        set(v) = prefs.edit { putString("fingerprint_$host:$port", v) }
+    /** Server keys the user accepted, including the one trusted in version 1. */
+    val trustedFingerprints: Set<String>
+        get() = prefs.getStringSet("trusted", emptySet()).orEmpty() +
+            listOfNotNull(prefs.getString("fingerprint_$host:$port", null))
+
+    fun trust(fingerprint: String) = prefs.edit { putStringSet("trusted", trustedFingerprints + fingerprint) }
 
     val hasCredentials: Boolean
         get() = prefs.contains(if (useKey) "privateKey" else "password")
 
+    val endpoints: List<Endpoint>
+        get() {
+            val local = Endpoint("Local", host)
+            val remote = listOf(Endpoint("Tailscale", tailscaleHost), Endpoint("MagicDNS", magicDnsHost))
+            return when (connectionMode) {
+                ConnectionMode.AUTO -> listOf(local) + remote
+                ConnectionMode.LOCAL -> listOf(local)
+                ConnectionMode.TAILSCALE -> remote
+            }.filter { it.host.isNotBlank() }
+        }
+
     fun serverConfig() = ServerConfig(
-        host = host,
+        endpoints = endpoints,
         port = port,
         username = username,
-        remoteDir = remoteDir,
         password = if (useKey) null else password,
         privateKey = if (useKey) privateKey else null,
         passphrase = if (useKey) passphrase else null,
-        trustedFingerprint = trustedFingerprint
+        trustedFingerprints = trustedFingerprints
     )
+
+    /** History key for a server folder, in the same form version 1 used. */
+    fun destinationKey(remoteDir: String) = "$username@$host:$port:${remoteDir.trimEnd('/')}"
+
+    /** Version 1 kept a single set of sync options here; [Profiles] moves them into Movies. */
+    val legacy: Legacy
+        get() = Legacy(
+            folderUri = prefs.getString("folderUri", null),
+            remoteDir = prefs.getString("remoteDir", null),
+            autoSync = flag("autoSync", true),
+            intervalMinutes = prefs.getInt("intervalMinutes", 360),
+            allowMobile = flag("allowMobile", false),
+            paused = flag("paused", false)
+        )
+
+    data class Legacy(
+        val folderUri: String?,
+        val remoteDir: String?,
+        val autoSync: Boolean,
+        val intervalMinutes: Int,
+        val allowMobile: Boolean,
+        val paused: Boolean
+    )
+
+    companion object {
+        /** True for addresses that are only reachable privately (LAN, Tailscale) and for host names. */
+        fun isPrivateAddress(host: String): Boolean {
+            val parts = host.trim().split('.').map { it.toIntOrNull() }
+            if (parts.size != 4 || parts.any { it == null || it !in 0..255 }) return true
+            val (a, b) = parts.map { it!! }
+            return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                (a == 100 && b in 64..127) || (a == 169 && b == 254)
+        }
+    }
 }

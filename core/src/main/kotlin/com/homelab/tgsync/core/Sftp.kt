@@ -1,5 +1,6 @@
 package com.homelab.tgsync.core
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
@@ -14,39 +15,41 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
 
+/** One way of reaching the server. */
+data class Endpoint(val label: String, val host: String)
+
 data class ServerConfig(
-    val host: String,
+    /** Tried in order; the first that answers with a trusted identity is used. */
+    val endpoints: List<Endpoint>,
     val port: Int,
     val username: String,
-    val remoteDir: String,
     val password: String? = null,
     val privateKey: String? = null,
     val passphrase: String? = null,
-    /** "SHA256:..." of the server key the user accepted. Null means nothing is trusted yet. */
-    val trustedFingerprint: String? = null
-) {
-    val destinationKey: String get() = "$username@$host:$port:${remoteDir.trimEnd('/')}"
-    fun path(name: String): String = "${remoteDir.trimEnd('/')}/$name"
-}
+    /** "SHA256:..." of server keys the user accepted. Empty means nothing is trusted yet. */
+    val trustedFingerprints: Set<String> = emptySet()
+)
 
-class UntrustedHostException(val fingerprint: String, val changed: Boolean) : Exception(
-    if (changed) "The server's identity key has CHANGED (now $fingerprint). Not connecting. If you reinstalled the server, open Settings, tap Test connection and trust the new key."
+class UntrustedHostException(val fingerprint: String, val changed: Boolean, val host: String) : Exception(
+    if (changed) "The identity key of $host does not match your server (got $fingerprint). Not connecting. If you reinstalled the server, run Test connection and trust the new key."
     else "Server identity not yet trusted. Open Settings and tap Test connection."
 )
+
+fun sha256Hex(digest: MessageDigest): String = digest.digest().joinToString("") { "%02x".format(it) }
 
 private fun fingerprintOf(key: ByteArray): String =
     "SHA256:" + Base64.getEncoder().withoutPadding()
         .encodeToString(MessageDigest.getInstance("SHA-256").digest(key))
 
-private class PinnedKey(private val trusted: String?) : HostKeyRepository {
+private class PinnedKeys(private val trusted: Set<String>) : HostKeyRepository {
     var seen: String? = null
 
     override fun check(host: String, key: ByteArray): Int {
         val fp = fingerprintOf(key)
         seen = fp
-        return when (trusted) {
-            null -> HostKeyRepository.NOT_INCLUDED
-            fp -> HostKeyRepository.OK
+        return when {
+            fp in trusted -> HostKeyRepository.OK
+            trusted.isEmpty() -> HostKeyRepository.NOT_INCLUDED
             else -> HostKeyRepository.CHANGED
         }
     }
@@ -59,11 +62,16 @@ private class PinnedKey(private val trusted: String?) : HostKeyRepository {
     override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
 }
 
-/** Thin wrapper over one SFTP session. All paths are literal (no wildcard expansion). */
+data class Volume(val totalBytes: Long, val usedBytes: Long, val freeBytes: Long)
+data class FolderStats(val files: Long, val bytes: Long)
+
+/** Thin wrapper over one SSH session. All paths are literal (no wildcard expansion). */
 class SftpRemote private constructor(
     private val session: Session,
-    private val sftp: ChannelSftp
+    private val sftp: ChannelSftp,
+    val endpoint: Endpoint
 ) : Closeable {
+    private var shellWorks = true
 
     /** JSch treats paths as glob patterns, so wildcard characters in filenames must be escaped. */
     private fun literal(path: String) =
@@ -82,6 +90,19 @@ class SftpRemote private constructor(
         if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) false else throw e
     }
 
+    /** Creates [path] and any missing parents. */
+    fun makeDirectories(path: String) {
+        val clean = path.trimEnd('/')
+        if (clean.isEmpty() || isDirectory(clean)) return
+        makeDirectories(clean.substringBeforeLast('/'))
+        try {
+            sftp.mkdir(literal(clean))
+            runCatching { sftp.chmod(493 /* 0755 */, literal(clean)) }
+        } catch (e: SftpException) {
+            if (!isDirectory(clean)) throw e
+        }
+    }
+
     fun read(path: String, offset: Long, length: Int): ByteArray {
         val out = ByteArray(length)
         sftp.get(literal(path), null, offset).use { input ->
@@ -98,6 +119,59 @@ class SftpRemote private constructor(
     /** Streams [input] to [path], appending to what is there when [append] is true. */
     fun write(path: String, input: InputStream, append: Boolean) {
         sftp.put(input, literal(path), if (append) ChannelSftp.APPEND else ChannelSftp.OVERWRITE)
+    }
+
+    /**
+     * SHA-256 of a server file. Uses `sha256sum` over SSH; accounts limited to SFTP fall back to
+     * reading the file back, which costs as much traffic as the file. Returns null if [stopped].
+     */
+    fun sha256(path: String, stopped: () -> Boolean = { false }): String? {
+        if (shellWorks) {
+            val output = runCatching { execute("sha256sum -- " + quote(path), stopped) }.getOrNull()
+            if (stopped()) return null
+            val hash = output?.removePrefix("\\")?.substringBefore(' ')
+            if (hash != null && hash.length == 64 && hash.all { it in "0123456789abcdef" }) return hash
+            shellWorks = false
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        sftp.get(literal(path)).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                if (stopped()) return null
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return sha256Hex(digest)
+    }
+
+    private fun quote(text: String) = "'" + text.replace("'", "'\\''") + "'"
+
+    private fun execute(command: String, stopped: () -> Boolean): String? {
+        val channel = session.openChannel("exec") as ChannelExec
+        return try {
+            channel.setCommand(command)
+            channel.inputStream = ByteArrayInputStream(ByteArray(0))
+            val out = channel.inputStream
+            channel.connect(15_000)
+            val result = StringBuilder()
+            val buffer = ByteArray(1024)
+            while (true) {
+                while (out.available() > 0) {
+                    val n = out.read(buffer)
+                    if (n < 0) break
+                    if (result.length < 4096) result.append(String(buffer, 0, n))
+                }
+                if (channel.isClosed && out.available() == 0) break
+                if (stopped()) return null
+                if (!session.isConnected) return null
+                Thread.sleep(20)
+            }
+            if (channel.exitStatus == 0) result.toString() else null
+        } finally {
+            channel.disconnect()
+        }
     }
 
     /**
@@ -120,6 +194,7 @@ class SftpRemote private constructor(
         return true
     }
 
+    /** Only ever used on our own ".part" and probe files. */
     fun delete(path: String) {
         if (size(path) != null) sftp.rm(literal(path))
     }
@@ -129,11 +204,46 @@ class SftpRemote private constructor(
         runCatching { sftp.chmod(420 /* 0644 */, literal(path)) }
     }
 
-    /** Free bytes available to this user, or null if the server cannot say. */
-    fun freeBytes(dir: String): Long? = runCatching {
+    /** Best effort: keep the original modification time. */
+    fun setModified(path: String, millis: Long) {
+        if (millis > 0) runCatching { sftp.setMtime(literal(path), (millis / 1000).toInt()) }
+    }
+
+    /** Space on the filesystem holding [dir], or null if the server cannot say. */
+    fun volume(dir: String): Volume? = runCatching {
         val v = sftp.statVFS(literal(dir))
-        v.availForNonRoot * v.fragmentSize / 1024 * 1024
+        Volume(
+            v.blocks * v.fragmentSize,
+            (v.blocks - v.freeBlocks) * v.fragmentSize,
+            v.availBlocks * v.fragmentSize
+        )
     }.getOrNull()
+
+    /** Total size of the files below [dir], or null if it does not exist. Links are not followed. */
+    fun folderStats(dir: String, stopped: () -> Boolean = { false }): FolderStats? {
+        if (!isDirectory(dir)) return null
+        var files = 0L
+        var bytes = 0L
+        val waiting = ArrayDeque(listOf(dir.trimEnd('/').ifEmpty { "/" }))
+        while (waiting.isNotEmpty() && !stopped()) {
+            val current = waiting.removeFirst()
+            val entries = try {
+                sftp.ls(literal(current))
+            } catch (e: SftpException) {
+                if (e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED) continue else throw e
+            }
+            for (item in entries) {
+                val entry = item as ChannelSftp.LsEntry
+                if (entry.filename == "." || entry.filename == "..") continue
+                if (entry.attrs.isDir) waiting.add("$current/${entry.filename}")
+                else if (entry.attrs.isReg && !entry.filename.startsWith(".")) {
+                    files++
+                    bytes += entry.attrs.size
+                }
+            }
+        }
+        return FolderStats(files, bytes)
+    }
 
     override fun close() {
         runCatching { sftp.disconnect() }
@@ -141,9 +251,31 @@ class SftpRemote private constructor(
     }
 
     companion object {
+        /** Tries each address in turn. A wrong password stops at once; it would be wrong everywhere. */
         fun connect(config: ServerConfig, timeoutMs: Int = 15_000): SftpRemote {
+            val endpoints = config.endpoints.filter { it.host.isNotBlank() }.distinctBy { it.host }
+            require(endpoints.isNotEmpty()) { "No server address is configured." }
+            var untrusted: UntrustedHostException? = null
+            var failure: Exception? = null
+            for ((index, endpoint) in endpoints.withIndex()) {
+                try {
+                    // Give up sooner when there is another address to try.
+                    val timeout = if (index < endpoints.lastIndex) minOf(timeoutMs, 6_000) else timeoutMs
+                    return connectTo(config, endpoint, timeout)
+                } catch (e: UntrustedHostException) {
+                    // Another machine may own this address on the current network. No password was sent.
+                    if (untrusted == null) untrusted = e
+                } catch (e: JSchException) {
+                    if (isLoginProblem(e)) throw e
+                    failure = e
+                }
+            }
+            throw untrusted ?: failure!!
+        }
+
+        private fun connectTo(config: ServerConfig, endpoint: Endpoint, timeoutMs: Int): SftpRemote {
             val jsch = JSch()
-            val pinned = PinnedKey(config.trustedFingerprint)
+            val pinned = PinnedKeys(config.trustedFingerprints)
             jsch.hostKeyRepository = pinned
             config.privateKey?.takeIf { it.isNotBlank() }?.let {
                 jsch.addIdentity(
@@ -153,7 +285,7 @@ class SftpRemote private constructor(
                     config.passphrase?.takeIf { p -> p.isNotEmpty() }?.toByteArray()
                 )
             }
-            val session = jsch.getSession(config.username, config.host, config.port)
+            val session = jsch.getSession(config.username, endpoint.host.trim(), config.port)
             try {
                 config.password?.takeIf { it.isNotEmpty() }?.let { session.setPassword(it.toByteArray()) }
                 session.setConfig("StrictHostKeyChecking", "yes")
@@ -165,33 +297,45 @@ class SftpRemote private constructor(
                 val channel = session.openChannel("sftp") as ChannelSftp
                 channel.connect(timeoutMs)
                 channel.bulkRequests = 64
-                return SftpRemote(session, channel)
+                return SftpRemote(session, channel, endpoint)
             } catch (e: JSchException) {
                 session.disconnect()
                 val seen = pinned.seen
-                if (seen != null && seen != config.trustedFingerprint) {
-                    throw UntrustedHostException(seen, changed = config.trustedFingerprint != null)
+                if (seen != null && seen !in config.trustedFingerprints) {
+                    throw UntrustedHostException(seen, config.trustedFingerprints.isNotEmpty(), endpoint.host)
                 }
                 throw e
             }
         }
 
-        /** Connects and checks that the destination exists and is writable. Returns a summary. */
-        fun test(config: ServerConfig): String = connect(config).use { remote ->
-            check(remote.isDirectory(config.remoteDir)) {
-                "Connected, but the folder ${config.remoteDir} does not exist on the server."
+        /** Connects and checks that each folder can be written to. Returns a readable summary. */
+        fun test(config: ServerConfig, folders: List<String>): String = connect(config).use { remote ->
+            val lines = mutableListOf("Connected via ${remote.endpoint.label} (${remote.endpoint.host}).")
+            for (folder in folders.distinct()) {
+                val dir = folder.trimEnd('/')
+                lines += try {
+                    if (!remote.isDirectory(dir)) {
+                        "$folder does not exist yet; it will be created on first sync if permissions allow."
+                    } else {
+                        val probe = "$dir/.tgsync-probe-${System.nanoTime()}"
+                        try {
+                            remote.write(probe, ByteArrayInputStream(byteArrayOf(1)), append = false)
+                        } finally {
+                            runCatching { remote.delete(probe) }
+                        }
+                        "$folder is writable."
+                    }
+                } catch (e: SftpException) {
+                    "$folder: ${describeError(e)}"
+                }
             }
-            val probe = config.path(".tgsync-probe-${System.nanoTime()}")
-            try {
-                remote.write(probe, ByteArrayInputStream(byteArrayOf(1)), append = false)
-            } finally {
-                runCatching { remote.delete(probe) }
-            }
-            val free = remote.freeBytes(config.remoteDir)
-            "Connected. ${config.remoteDir} is writable" +
-                (free?.let { ", %.1f GB free.".format(it / 1e9) } ?: ".")
+            lines.joinToString("\n")
         }
     }
+}
+
+internal fun isLoginProblem(e: JSchException): Boolean = e.message.orEmpty().let {
+    "Auth" in it || "privatekey" in it || "USERAUTH" in it
 }
 
 /** Turns low-level errors into something a person can act on. */
@@ -203,10 +347,10 @@ fun describeError(e: Throwable): String {
             "Permission denied on the server. Check that your user can write to the destination folder."
         "Auth fail" in text || "Auth cancel" in text -> "Login failed. Check the username and password or key."
         "invalid privatekey" in text -> "The private key could not be read. Check the key and its passphrase."
-        "UnknownHost" in text -> "Server address not found. Check the host setting."
+        "UnknownHost" in text -> "Server address not found. Check the address settings."
         "refused" in text -> "Connection refused. Is SSH running on that port?"
         "timeout" in text.lowercase() || "NoRouteToHost" in text || "unreachable" in text ->
-            "Server unreachable. Check that the tablet is on your home network and the server is on."
+            "Server unreachable. Away from home, check that Tailscale is connected on this device."
         "session is down" in text || "inputstream is closed" in text || "Broken pipe" in text || "reset" in text ->
             "The connection to the server was lost."
         else -> e.message ?: e.javaClass.simpleName

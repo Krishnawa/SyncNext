@@ -29,15 +29,24 @@ class SyncEngineTest {
 
     private class MemoryHistory : HistoryStore {
         val rows = mutableListOf<Pair<String, Status>>()
-        private val done = mutableSetOf<String>()
-        override fun isDone(destination: String, name: String, size: Long) = "$destination|$name|$size" in done
-        override fun add(destination: String, name: String, size: Long, status: Status, message: String) {
-            rows += name to status
-            if (status == Status.UPLOADED || status == Status.ON_SERVER) done += "$destination|$name|$size"
+        val records = LinkedHashMap<String, HistoryRecord>()
+        private fun key(d: String, p: String, s: Long) = "$d|$p|$s"
+        override fun find(destination: String, path: String, size: Long) =
+            records[key(destination, path, size)]?.takeIf { it.status.done }?.let { Prior(it.modified, it.sha256) }
+        override fun hasContent(destination: String, sha256: String) =
+            records.values.any { it.destination == destination && it.sha256 == sha256 && it.status.done }
+        override fun add(record: HistoryRecord) {
+            rows += record.path to record.status
+            records[key(record.destination, record.path, record.size)] = record
         }
     }
 
-    private open class LocalFile(val file: File) : SourceFile {
+    private open class LocalFile(
+        val file: File,
+        override val relativePath: String = file.name,
+        private val target: String = relativePath
+    ) : SourceFile {
+        override fun targetPath() = target
         override val name: String = file.name
         override val size = file.length()
         override val lastModified = file.lastModified()
@@ -68,7 +77,7 @@ class SyncEngineTest {
         val port = System.getenv("SFTP_TEST_PORT")
         assumeTrue("No SFTP test server configured", port != null)
         val base = ServerConfig(
-            "127.0.0.1", port!!.toInt(), System.getenv("SFTP_TEST_USER")!!, server.absolutePath,
+            listOf(Endpoint("Local", "127.0.0.1")), port!!.toInt(), System.getenv("SFTP_TEST_USER")!!,
             privateKey = File(System.getenv("SFTP_TEST_KEY")!!).readText(),
             passphrase = System.getenv("SFTP_TEST_PASSPHRASE")
         )
@@ -78,22 +87,30 @@ class SyncEngineTest {
         } catch (e: UntrustedHostException) {
             e.fingerprint
         }
-        return base.copy(trustedFingerprint = fingerprint)
+        return base.copy(trustedFingerprints = setOf(fingerprint))
     }
+
+    private fun options(
+        filter: FileFilter = FileFilter(ModuleType.MOVIES.extensions),
+        verify: Boolean = true,
+        duplicates: Boolean = false
+    ) = SyncOptions(server.absolutePath, "test:${server.absolutePath}", filter, verify, duplicates)
 
     private fun sync(
         config: ServerConfig,
-        files: List<SourceFile> = local.listFiles()!!.map { LocalFile(it) },
+        files: List<SourceFile> = local.listFiles()!!.filter { it.isFile }.map { LocalFile(it) },
         control: SyncControl = SyncControl(),
-        retries: List<Long> = listOf(10, 10)
-    ) = SyncEngine(config, history, control, retryDelaysMillis = retries).run(files)
+        retries: List<Long> = listOf(10, 10),
+        options: SyncOptions = options()
+    ) = SyncEngine(options, history, control, { SftpRemote.connect(config) }, retryDelaysMillis = retries).run(files)
 
     private fun leftovers() = server.listFiles()!!.filter { it.name.endsWith(".part") }
 
     @Test fun filterAcceptsOnlyVideos() {
-        VideoFilter.EXTENSIONS.forEach { assertTrue(VideoFilter.isVideo("a.${it.uppercase()}")) }
+        val videos = FileFilter(ModuleType.MOVIES.extensions)
+        ModuleType.MOVIES.extensions!!.forEach { assertTrue(videos.accepts("a.${it.uppercase()}")) }
         listOf("a.pdf", "a.jpg", "a.srt", "a.txt", "a.docx", "mkv", ".hidden.mp4", "a.mp4.part")
-            .forEach { assertFalse(it, VideoFilter.isVideo(it)) }
+            .forEach { assertFalse(it, videos.accepts(it)) }
     }
 
     @Test fun uploadsVideosOnlyAndKeepsNamesAndSources() {
@@ -147,7 +164,9 @@ class SyncEngineTest {
         val file = video("long.mkv", 8_000_000)
         val control = SyncControl()
         val pausing = object : LocalFile(file) {
-            override fun open(offset: Long) = object : FilterInputStream(super.open(offset)) {
+            var opens = 0
+            override fun open(offset: Long): InputStream =
+                if (opens++ == 0) super.open(offset) else object : FilterInputStream(super.open(offset)) {
                 var seen = 0
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
                     val n = super.read(b, off, len)
@@ -181,7 +200,9 @@ class SyncEngineTest {
         val file = video("long.mkv", 8_000_000)
         val control = SyncControl()
         val cancelling = object : LocalFile(file) {
-            override fun open(offset: Long) = object : FilterInputStream(super.open(offset)) {
+            var opens = 0
+            override fun open(offset: Long): InputStream =
+                if (opens++ == 0) super.open(offset) else object : FilterInputStream(super.open(offset)) {
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
                     val n = super.read(b, off, len)
                     control.stop(StopReason.CANCEL)
@@ -206,7 +227,9 @@ class SyncEngineTest {
         val file = video("a.mkv", 6_000_000)
         var failures = 1
         val flaky = object : LocalFile(file) {
-            override fun open(offset: Long) = object : FilterInputStream(super.open(offset)) {
+            var opens = 0
+            override fun open(offset: Long): InputStream =
+                if (opens++ == 0) super.open(offset) else object : FilterInputStream(super.open(offset)) {
                 var seen = 0
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
                     if (seen > 2_000_000 && failures > 0) {
@@ -239,7 +262,7 @@ class SyncEngineTest {
 
     @Test fun serverDownIsRetryable() {
         video("a.mkv")
-        val result = sync(ServerConfig("127.0.0.1", 1, "x", "/tmp", password = "y"))
+        val result = sync(ServerConfig(listOf(Endpoint("Local", "127.0.0.1")), 1, "x", password = "y"))
         assertNotNull(result.error)
         assertTrue(result.retryable)
     }
@@ -247,16 +270,16 @@ class SyncEngineTest {
     @Test fun wrongKeyAndChangedHostAreNotRetried() {
         val config = config()
         video("a.mkv")
-        val changed = sync(config.copy(trustedFingerprint = "SHA256:someoneElse"))
+        val changed = sync(config.copy(trustedFingerprints = setOf("SHA256:someoneElse")))
         assertFalse(changed.retryable)
-        assertTrue(changed.error!!.contains("CHANGED"))
+        assertTrue(changed.error!!.contains("does not match"))
         val badLogin = sync(config.copy(privateKey = null, password = "wrong"))
         assertFalse(badLogin.retryable)
         assertEquals(0, server.list()!!.size)
     }
 
     @Test fun connectionTestReportsWritableFolderAndLeavesNothing() {
-        assertTrue(SftpRemote.test(config()).contains("writable"))
+        assertTrue(SftpRemote.test(config(), listOf(server.absolutePath)).contains("is writable"))
         assertEquals(0, server.list()!!.size)
     }
 
@@ -323,5 +346,124 @@ class SyncEngineTest {
         val result = sync(config)
         assertNull(result.error)
         assertEquals(1, result.progress.uploaded)
+    }
+
+    @Test fun eachModuleTakesOnlyItsOwnTypes() {
+        val samples = mapOf(
+            ModuleType.MOVIES to "a.mkv", ModuleType.MUSIC to "a.FLAC",
+            ModuleType.PHOTOS to "a.HEIC", ModuleType.DOCUMENTS to "a.epub"
+        )
+        samples.forEach { (module, mine) ->
+            val filter = FileFilter(module.extensions)
+            samples.values.forEach { assertEquals("$module $it", it == mine, filter.accepts(it)) }
+        }
+        val all = FileFilter(null)
+        assertTrue(all.accepts("anything.xyz"))
+        listOf("x.part", "x.crdownload", "x.tmp", ".nomedia").forEach { assertFalse(it, all.accepts(it)) }
+        assertEquals(setOf("zip", "7z"), FileFilter.parse("*.zip, .7Z;").extensions)
+    }
+
+    @Test fun keepsFolderStructureAndModificationTime() {
+        val config = config()
+        File(local, "2024/trip").mkdirs()
+        val file = video("2024/trip/clip.mp4")
+        val old = 1_600_000_000_000
+        file.setLastModified(old)
+        val result = sync(config, listOf(LocalFile(file, "2024/trip/clip.mp4")))
+        assertNull(result.error)
+        val uploaded = File(server, "2024/trip/clip.mp4")
+        assertArrayEquals(file.readBytes(), uploaded.readBytes())
+        assertEquals(old, uploaded.lastModified())
+    }
+
+    @Test fun organizedTargetsAreUsedAndTraversalIsRefused() {
+        val config = config()
+        val song = video("song.mp3")
+        val evil = video("evil.mp3")
+        val result = sync(
+            config,
+            listOf(LocalFile(song, "song.mp3", "Artist/Album/song.mp3"), LocalFile(evil, "evil.mp3", "../evil.mp3")),
+            options = options(FileFilter(ModuleType.MUSIC.extensions))
+        )
+        assertTrue(File(server, "Artist/Album/song.mp3").exists())
+        assertEquals(1, result.progress.failed)
+        assertFalse(File(server.parentFile, "evil.mp3").exists())
+    }
+
+    @Test fun sameNameAndSizeButDifferentContentIsAConflict() {
+        val config = config()
+        video("a.mkv", seed = 1)
+        File(server, "a.mkv").writeBytes(Random(2).nextBytes(300_000))
+        val before = File(server, "a.mkv").readBytes()
+        sync(config)
+        assertTrue("a.mkv" to Status.CONFLICT in history.rows)
+        assertArrayEquals(before, File(server, "a.mkv").readBytes())
+    }
+
+    @Test fun matchingFileOnServerIsVerifiedAndRemembered() {
+        val config = config()
+        video("o'brien \\ \$(x).mkv").copyTo(File(server, "o'brien \\ \$(x).mkv"))
+        sync(config)
+        assertEquals(Status.ON_SERVER, history.rows.single().second)
+        assertEquals(64, history.records.values.single().sha256.length)
+    }
+
+    @Test fun identicalContentIsSkippedOnlyWhenAsked() {
+        val config = config()
+        video("one.mkv", seed = 7)
+        video("two.mkv", seed = 7)
+        val result = sync(config, options = options(duplicates = true))
+        assertEquals(1, result.progress.uploaded)
+        assertEquals(1, result.progress.skipped)
+        assertEquals(1, server.list()!!.size)
+    }
+
+    @Test fun touchedFileWithSameContentIsNotSentAgainButEditedOneIsAConflict() {
+        val config = config()
+        val file = video("notes.txt", 1000)
+        val options = options(FileFilter(ModuleType.DOCUMENTS.extensions))
+        sync(config, options = options)
+        File(server, "notes.txt").copyTo(File(local, "keep.bak"))
+        file.setLastModified(System.currentTimeMillis() - 1_000_000)
+        assertEquals(1, sync(config, listOf(LocalFile(file)), options = options).progress.skipped)
+        file.writeBytes(Random(99).nextBytes(1000))
+        file.setLastModified(System.currentTimeMillis() - 500_000)
+        sync(config, listOf(LocalFile(file)), options = options)
+        assertTrue("notes.txt" to Status.CONFLICT in history.rows)
+        assertArrayEquals(File(local, "keep.bak").readBytes(), File(server, "notes.txt").readBytes())
+    }
+
+    /** History rows written by version 1 have no modification time or checksum. */
+    @Test fun versionOneHistoryStillCounts() {
+        val config = config()
+        val file = video("old.mkv")
+        history.add(HistoryRecord(options().destination, "old.mkv", file.length(), 0, "", Status.UPLOADED, ""))
+        assertEquals(1, sync(config).progress.skipped)
+        assertEquals(0, server.list()!!.size)
+    }
+
+    @Test fun fallsBackToTheNextAddress() {
+        val config = config()
+        video("a.mkv")
+        val remoteAccess = config.copy(
+            endpoints = listOf(Endpoint("Local", "127.0.0.9"), Endpoint("Tailscale", "127.0.0.1"))
+        )
+        val result = sync(remoteAccess)
+        assertNull(result.error)
+        assertEquals("Tailscale", result.progress.via)
+        assertEquals(1, result.progress.uploaded)
+    }
+
+    @Test fun measuresFoldersAndVolume() {
+        File(server, "a/b").mkdirs()
+        File(server, "a/b/f [1]").writeBytes(ByteArray(10))
+        File(server, "g").writeBytes(ByteArray(5))
+        File(server, ".tgsync-x.part").writeBytes(ByteArray(100))
+        SftpRemote.connect(config()).use { remote ->
+            assertEquals(FolderStats(2, 15), remote.folderStats(server.absolutePath))
+            assertNull(remote.folderStats(server.absolutePath + "/missing"))
+            val volume = remote.volume(server.absolutePath)!!
+            assertTrue(volume.totalBytes >= volume.usedBytes + volume.freeBytes)
+        }
     }
 }
