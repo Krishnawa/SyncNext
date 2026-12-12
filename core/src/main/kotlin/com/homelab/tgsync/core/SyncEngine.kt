@@ -183,7 +183,10 @@ class SyncEngine(
             System.currentTimeMillis() - file.lastModified < minAgeMillis
         ) return false
         // Touched since it was synced, but is the content the same?
-        if (prior != null && prior.sha256.isNotEmpty() && localHash(file) == prior.sha256) return false
+        if (prior != null && prior.sha256.isNotEmpty() && localHash(file) == prior.sha256) {
+            remember(file, Status.ON_SERVER, "Unchanged content") // so it is not hashed again
+            return false
+        }
 
         val target = targetOf(file)
         val existing = withRetries { session().size(target) } ?: return true

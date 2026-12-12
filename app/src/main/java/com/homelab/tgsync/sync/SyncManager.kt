@@ -106,29 +106,35 @@ object SyncManager {
         lastState.value = lastState.value + (profileId to progress)
     }
 
+    val draining: Boolean get() = mutex.isLocked
+
     /**
-     * Works through the queue. Returns null if another drain is already running (it will pick up
-     * anything queued). Stops early when the server cannot be reached.
+     * Works through the queue, after any drain already running. Stops early when the server cannot
+     * be reached.
      */
-    suspend fun drain(context: Context, onProgress: (Profile, Progress) -> Unit): List<Outcome>? {
-        if (!mutex.tryLock()) return null
+    suspend fun drain(context: Context, onProgress: (Profile, Progress) -> Unit): List<Outcome> {
         val outcomes = mutableListOf<Outcome>()
-        try {
-            while (true) {
-                val next = take(context) ?: break
-                val outcome = try {
-                    runOne(context, next, onProgress)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    request(context, next.profileId, next.manual) // Android stopped us: try again later.
-                    throw e
-                } ?: continue
-                outcomes += outcome
-                if (outcome.result.error != null && outcome.result.retryable) break
-                if (outcome.result.stopped == StopReason.SYSTEM) break
+        var abort = false
+        do {
+            mutex.lock()
+            try {
+                while (!abort) {
+                    val next = take(context) ?: break
+                    val outcome = try {
+                        runOne(context, next, onProgress)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        request(context, next.profileId, next.manual) // Android stopped us: try again later.
+                        throw e
+                    } ?: continue
+                    outcomes += outcome
+                    abort = (outcome.result.error != null && outcome.result.retryable) ||
+                        outcome.result.stopped == StopReason.SYSTEM
+                }
+            } finally {
+                mutex.unlock()
             }
-        } finally {
-            mutex.unlock()
-        }
+            // Something may have been queued while we were finishing.
+        } while (!abort && queueState.value.isNotEmpty())
         return outcomes
     }
 

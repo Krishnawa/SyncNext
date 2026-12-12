@@ -26,7 +26,7 @@ object Scheduler {
 
     /** Starts working on the queue. A running sync picks up new entries by itself. */
     private fun kick(context: Context, trigger: String) {
-        if (SyncManager.current.value != null) return
+        if (SyncManager.draining) return
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInputData(workDataOf(SyncWorker.KEY_TRIGGER to trigger))
             .setConstraints(connected)

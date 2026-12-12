@@ -61,7 +61,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     lastUpdate = now
                     if (p.phase != Phase.FINISHED) Notifications.update(context, profile.name, p)
                 }
-            } ?: return Result.success()
+            }
 
             Notifications.clearProgress(context)
             var retry = false
