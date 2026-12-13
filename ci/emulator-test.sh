@@ -62,6 +62,8 @@ check_upgrade "this build" app/build/outputs/apk/release/app-release.apk
 adb shell dumpsys package $APP | grep -E 'versionName|versionCode' | head -2
 
 echo "=== Instrumented tests"
+# The CI emulator is slow; a "Pixel Launcher isn't responding" dialog must not cover the app under test.
+adb shell settings put global hide_error_dialogs 1
 adb uninstall $APP
 adb shell mkdir -p /sdcard/Download/Telegram
 head -c 3000000 /dev/urandom > "$T/clip.mkv"

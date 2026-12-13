@@ -1,6 +1,7 @@
 package com.homelab.tgsync.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -77,8 +78,8 @@ private fun Meter(label: String, percent: Double?, detail: String) {
 }
 
 @Composable
-private fun Metric(title: String, value: String, detail: String = "") {
-    Card {
+private fun Metric(title: String, value: String, modifier: Modifier, detail: String = "") {
+    Card(modifier) {
         Column(Modifier.padding(12.dp)) {
             Text(title, style = MaterialTheme.typography.labelMedium)
             Text(value, style = MaterialTheme.typography.titleLarge)
@@ -207,20 +208,32 @@ private fun MetricCards(s: Snapshot, rates: Rates) {
     val net = s.mainInterface?.let { rates.network[it.name] }
     val root = s.mounts.firstOrNull { it.path == "/" } ?: s.mounts.firstOrNull()
     val battery = s.battery
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Metric("CPU", percent(rates.cpuPercent), s.cpu.load.firstOrNull()?.let { "load ${number(it, 2)}" }.orEmpty())
-        Metric("CPU temperature", degrees(s.cpuSensor?.celsius))
-        Metric("RAM", percent(s.memory.usedPercent), "${bytes(s.memory.used)} of ${bytes(s.memory.total)}")
-        Metric("Storage ${root?.path.orEmpty()}", percent(root?.usedPercent),
-            root?.let { "${formatBytes(it.available)} free" }.orEmpty())
-        Metric("Download", speed(net?.down))
-        Metric("Upload", speed(net?.up))
-        Metric("Battery", battery?.percent?.let { percent(it) } ?: NA, battery?.status.orEmpty())
-        Metric(
-            "Power",
-            when (s.onMains) { true -> "AC connected"; false -> "On battery"; null -> NA },
-            battery?.watts?.takeIf { battery.status == "Discharging" }?.let { "≈ ${number(it, 1)} W draw" }.orEmpty()
-        )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Equal cards: two across on a phone, four on a tablet.
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (maxWidth >= 600.dp) 4 else 2
+        ) {
+            val card = Modifier.weight(1f)
+            Metric("CPU", percent(rates.cpuPercent), card,
+                s.cpu.load.firstOrNull()?.let { "load ${number(it, 2)}" }.orEmpty())
+            Metric("CPU temperature", degrees(s.cpuSensor?.celsius), card)
+            Metric("RAM", percent(s.memory.usedPercent), card,
+                "${bytes(s.memory.used)} of ${bytes(s.memory.total)}")
+            Metric("Storage ${root?.path.orEmpty()}", percent(root?.usedPercent), card,
+                root?.let { "${formatBytes(it.available)} free" }.orEmpty())
+            Metric("Download", speed(net?.down), card)
+            Metric("Upload", speed(net?.up), card)
+            Metric("Battery", battery?.percent?.let { percent(it) } ?: NA, card, battery?.status.orEmpty())
+            Metric(
+                "Power",
+                when (s.onMains) { true -> "AC connected"; false -> "On battery"; null -> NA },
+                card,
+                battery?.watts?.takeIf { battery.status == "Discharging" }?.let { "≈ ${number(it, 1)} W draw" }.orEmpty()
+            )
+        }
     }
 }
 
