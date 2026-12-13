@@ -287,9 +287,11 @@ Requires JDK 17 and the Android SDK (API 35).
 ```
 
 GitHub Actions does this on every push: engine and monitor tests against a real SSH server, then on an
-Android 14 emulator an upgrade from the earlier versions and the app tests. Pushing a tag `vX.Y.Z`
-(with notes in `docs/release-notes/vX.Y.Z.md`, and the same `versionName`) publishes a release after
-all of those pass.
+Android 14 emulator an upgrade from the earlier versions and the app tests.
+
+**Publishing a release:** set `versionName` and `versionCode`, add `docs/release-notes/vX.Y.Z.md`, and
+on GitHub open **Actions → Build APK → Run workflow** on `main` with **publish** ticked. Pushing a tag
+`vX.Y.Z` does the same. The release is created only after all tests pass.
 
 ## Troubleshooting
 
