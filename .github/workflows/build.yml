@@ -59,11 +59,14 @@ jobs:
       - name: Start a throwaway SFTP server
         run: bash ci/start-sshd.sh $RUNNER_TEMP/sshtest
 
-      - name: Build version 1 (for the upgrade test) and this version
+      - name: Build earlier versions (for the upgrade test) and this version
         run: |
           git worktree add $RUNNER_TEMP/v1 c98671b
           (cd $RUNNER_TEMP/v1 && bash gradlew :app:assembleRelease --no-daemon -q)
           cp $RUNNER_TEMP/v1/app/build/outputs/apk/release/app-release.apk $RUNNER_TEMP/v1.apk
+          git worktree add $RUNNER_TEMP/v2 2896aaa
+          (cd $RUNNER_TEMP/v2 && bash gradlew :app:assembleRelease --no-daemon -q)
+          cp $RUNNER_TEMP/v2/app/build/outputs/apk/release/app-release.apk $RUNNER_TEMP/v2.apk
           bash gradlew :app:assembleRelease --no-daemon
 
       # The Android emulator needs more free disk than the runner has; drop unused toolchains
@@ -84,6 +87,34 @@ jobs:
         with:
           api-level: 34
           target: google_apis
+          profile: pixel_6
           arch: x86_64
           disable-animations: true
           script: bash ci/emulator-test.sh
+
+  # Publishes the APK when a version tag is pushed, and only after every test above has passed.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, emulator]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SyncNest-apk
+          path: dist
+      - name: Check the APK and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs dist/app-release.apk
+          "$AAPT" dump badging dist/app-release.apk | grep "^package: name='com.homelab.tgsync' .*versionName='$VERSION'"
+          mv dist/app-release.apk "dist/SyncNest-$VERSION.apk"
+          (cd dist && sha256sum "SyncNest-$VERSION.apk" > "SyncNest-$VERSION.apk.sha256")
+          gh release create "$GITHUB_REF_NAME" dist/SyncNest-$VERSION.apk dist/SyncNest-$VERSION.apk.sha256 \
+            --verify-tag --title "SyncNest $VERSION" --notes-file "docs/release-notes/$GITHUB_REF_NAME.md"

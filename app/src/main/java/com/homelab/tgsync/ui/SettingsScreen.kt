@@ -153,7 +153,8 @@ fun SettingsScreen(model: MainViewModel, modifier: Modifier) {
                     )
                 )
             }) { Text("Open app battery settings") }
-            Text("SyncNest 2.0 · ${stringResource(R.string.tagline)}", style = MaterialTheme.typography.bodySmall)
+            val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+            Text("SyncNest $version · ${stringResource(R.string.tagline)}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

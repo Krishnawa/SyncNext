@@ -46,7 +46,7 @@ fun sourceLabel(profile: Profile): String = when (val folder = profile.folderUri
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Dashboard(model: MainViewModel, modifier: Modifier, openModule: (String) -> Unit, openSettings: () -> Unit) {
+fun Dashboard(model: MainViewModel, modifier: Modifier, openModule: (String) -> Unit, openSettings: () -> Unit, openHealth: () -> Unit) {
     val profiles by model.profiles.collectAsState()
     val progress by model.progress.collectAsState()
     val current by model.current.collectAsState()
@@ -75,6 +75,7 @@ fun Dashboard(model: MainViewModel, modifier: Modifier, openModule: (String) -> 
                     server.volume?.let {
                         Text("${formatBytes(it.freeBytes)} available of ${formatBytes(it.totalBytes)}")
                     }
+                    OutlinedButton(onClick = openHealth) { Text("Server health") }
                 }
                 is ServerState.Offline -> {
                     Text("● Offline", color = MaterialTheme.colorScheme.error)

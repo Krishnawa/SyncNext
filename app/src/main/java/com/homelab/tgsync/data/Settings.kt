@@ -105,6 +105,19 @@ class Settings(context: Context) {
         get() = flag("notifyFailed", true)
         set(v) = setFlag("notifyFailed", v)
 
+    /** Record a health reading every 15 minutes while the app is closed, for the history graphs. */
+    var healthBackground: Boolean
+        get() = flag("healthBackground", true)
+        set(v) = setFlag("healthBackground", v)
+    /** Seconds between readings while the health screen is open. */
+    var healthInterval: Int
+        get() = prefs.getInt("healthInterval", 5)
+        set(v) = prefs.edit { putInt("healthInterval", v) }
+
+    /** True once a login is saved and the server's key has been accepted. */
+    val isConfigured: Boolean
+        get() = hasCredentials && trustedFingerprints.isNotEmpty()
+
     /** Server keys the user accepted, including the one trusted in version 1. */
     val trustedFingerprints: Set<String>
         get() = prefs.getStringSet("trusted", emptySet()).orEmpty() +

@@ -10,7 +10,9 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.UserInfo
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Base64
@@ -64,6 +66,7 @@ private class PinnedKeys(private val trusted: Set<String>) : HostKeyRepository {
 
 data class Volume(val totalBytes: Long, val usedBytes: Long, val freeBytes: Long)
 data class FolderStats(val files: Long, val bytes: Long)
+data class ScriptResult(val exitStatus: Int, val output: String)
 
 /** Thin wrapper over one SSH session. All paths are literal (no wildcard expansion). */
 class SftpRemote private constructor(
@@ -144,6 +147,38 @@ class SftpRemote private constructor(
             }
         }
         return sha256Hex(digest)
+    }
+
+    /**
+     * Feeds [script] to `python3 -`. The command line is a constant: nothing the user typed, and no
+     * file name, is ever part of it. Output is capped and the whole run has a deadline.
+     */
+    fun runPython(script: ByteArray, timeoutMs: Long = 20_000): ScriptResult {
+        val channel = session.openChannel("exec") as ChannelExec
+        try {
+            channel.setCommand(PYTHON)
+            channel.inputStream = ByteArrayInputStream(script)
+            val out = channel.inputStream
+            channel.connect(10_000)
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000
+            val result = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                while (out.available() > 0) {
+                    val n = out.read(buffer)
+                    if (n < 0) break
+                    result.write(buffer, 0, n)
+                    if (result.size() > MAX_OUTPUT) throw IOException("The server sent too much data.")
+                }
+                if (channel.isClosed && out.available() == 0) break
+                if (!session.isConnected) throw IOException("session is down")
+                if (System.nanoTime() > deadline) throw IOException("The server took too long to answer (timeout).")
+                Thread.sleep(20)
+            }
+            return ScriptResult(channel.exitStatus, result.toString("UTF-8"))
+        } finally {
+            channel.disconnect()
+        }
     }
 
     private fun quote(text: String) = "'" + text.replace("'", "'\\''") + "'"
@@ -251,6 +286,9 @@ class SftpRemote private constructor(
     }
 
     companion object {
+        private const val PYTHON = "python3 -"
+        private const val MAX_OUTPUT = 512 * 1024
+
         /** Tries each address in turn. A wrong password stops at once; it would be wrong everywhere. */
         fun connect(config: ServerConfig, timeoutMs: Int = 15_000): SftpRemote {
             val endpoints = config.endpoints.filter { it.host.isNotBlank() }.distinctBy { it.host }

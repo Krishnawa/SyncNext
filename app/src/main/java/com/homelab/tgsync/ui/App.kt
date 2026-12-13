@@ -2,6 +2,7 @@ package com.homelab.tgsync.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -32,7 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.homelab.tgsync.R
 
-private val tabs = listOf("Home", "Queue", "History", "Storage", "Settings")
+private val tabs = listOf("Home", "Queue", "History", "Server", "Settings")
 
 @Composable
 private fun TabIcon(index: Int) {
@@ -50,6 +53,8 @@ private fun TabIcon(index: Int) {
 fun AppScreen(model: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var openModule by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Inside the Server tab: 0 is health, 1 is storage. */
+    var serverPage by rememberSaveable { mutableStateOf(0) }
     val profiles by model.profiles.collectAsState()
     val module = profiles.firstOrNull { it.id == openModule }.takeIf { tab == 0 }
 
@@ -92,13 +97,27 @@ fun AppScreen(model: MainViewModel) {
             val width = Modifier.widthIn(max = 840.dp).fillMaxWidth()
             when (tab) {
                 0 -> if (module == null) {
-                    Dashboard(model, width, openModule = { openModule = it }, openSettings = { tab = 4 })
+                    Dashboard(
+                        model, width, openModule = { openModule = it }, openSettings = { tab = 4 },
+                        openHealth = { serverPage = 0; tab = 3 }
+                    )
                 } else {
                     ModuleScreen(model, module, width, closed = { openModule = null })
                 }
                 1 -> QueueScreen(model, width)
                 2 -> HistoryScreen(model, width)
-                3 -> StorageScreen(model, width)
+                3 -> Column(width) {
+                    TabRow(selectedTabIndex = serverPage) {
+                        listOf("Health", "Storage").forEachIndexed { index, title ->
+                            Tab(selected = serverPage == index, onClick = { serverPage = index }, text = { Text(title) })
+                        }
+                    }
+                    if (serverPage == 0) {
+                        HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
+                    } else {
+                        StorageScreen(model, Modifier.fillMaxWidth())
+                    }
+                }
                 else -> SettingsScreen(model, width)
             }
         }

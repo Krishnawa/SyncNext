@@ -23,6 +23,8 @@ import com.homelab.tgsync.data.Profiles
 import com.homelab.tgsync.data.Settings
 import com.homelab.tgsync.data.Sources
 import com.homelab.tgsync.data.Totals
+import com.homelab.tgsync.health.HealthRepository
+import com.homelab.tgsync.health.HealthWorker
 import com.homelab.tgsync.sync.Scheduler
 import com.homelab.tgsync.sync.SyncManager
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Profiles.get(app)
     private val dao = HistoryDatabase.get(app).dao()
 
+    val health = HealthRepository.get(app)
     val profiles = store.all
     val progress = SyncManager.progress
     val current = SyncManager.current
@@ -102,6 +105,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val configured get() = settings.hasCredentials && settings.trustedFingerprints.isNotEmpty()
+
+    /** Runs outside the screen's scope, which is already gone when the screen is left. */
+    fun disconnectHealth() {
+        viewModelScope.launch { health.disconnect() }
+    }
 
     fun refreshServer() {
         if (server == ServerState.Checking) return
@@ -247,6 +255,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 message = withContext(Dispatchers.IO) { SftpRemote.test(settings.serverConfig(), folders) }
                 server = ServerState.NotConfigured
                 refreshServer()
+                HealthWorker.apply(getApplication())
             } catch (e: UntrustedHostException) {
                 untrusted = e
             } catch (e: Exception) {

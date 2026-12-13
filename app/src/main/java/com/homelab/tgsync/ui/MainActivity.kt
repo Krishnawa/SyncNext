@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.homelab.tgsync.health.HealthWorker
 import com.homelab.tgsync.sync.Scheduler
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     private fun autoStart() {
         Scheduler.applyPeriodic(this)
+        HealthWorker.apply(this)
         Scheduler.syncOnLaunch(this)
     }
 }
