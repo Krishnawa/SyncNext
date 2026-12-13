@@ -51,16 +51,17 @@ copy, and make the server's condition visible without installing a monitoring st
 
 ## Screenshots
 
-Placeholders: add images to `docs/screenshots/` with these names.
+### Home
+![Home](docs/screenshots/home.png)
 
-| Screen | File |
-|---|---|
-| Home | `docs/screenshots/home.png` |
-| A sync module | `docs/screenshots/module.png` |
-| Queue and history | `docs/screenshots/queue.png` |
-| Server health overview | `docs/screenshots/health-overview.png` |
-| Health graphs | `docs/screenshots/health-graphs.png` |
-| Settings | `docs/screenshots/settings.png` |
+### Queue & History
+![Queue and History](docs/screenshots/history.png)
+
+### Server Health Overview
+![Server Health](docs/screenshots/health-overview.png)
+
+### Settings
+![Settings](docs/screenshots/settings.png)
 
 ## Architecture
 
