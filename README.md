@@ -329,4 +329,4 @@ several servers, a Backups module.
 
 ## License
 
-No license has been chosen. This is a private project and all rights are reserved by its owner.
+MIT License
