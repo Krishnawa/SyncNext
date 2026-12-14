@@ -23,6 +23,7 @@ and no extra service to run: it uses the SSH server you already have.
 - [File synchronization](#file-synchronization)
 - [File manager](#file-manager)
 - [Server Health Dashboard](#server-health-dashboard)
+- [Web Desktop (server)](#web-desktop-server)
 - [Themes](#themes)
 - [Security](#security)
 - [Permissions and privacy](#permissions-and-privacy)
@@ -56,6 +57,7 @@ copy, and make the server's condition visible without installing a monitoring st
 | File synchronization | Copying files from the device to the server | **Yes**, one way: device to server. Sync never deletes anything; downloads are done by hand in Files. |
 | Remote file management | Browsing and organising files that are on the server | **Yes**, in the Files tab: copy, cut and paste, move, rename, new folder, delete (after confirmation), upload, download. Never overwrites. |
 | Server monitoring | Reading the server's health | **Yes**, read-only. It cannot restart, configure or control anything. |
+| Remote desktop | Using the server's own graphical desktop | **Yes, optional**: the [Web Desktop](#web-desktop-server) is a separate script you install on the server. The apps do not need it. |
 | Media streaming | Playing your movies and music from the server | **No.** Use a media server such as [Jellyfin](https://jellyfin.org) and point it at the synced folders. |
 
 ## Screenshots
@@ -333,6 +335,64 @@ page is open, and, if the switch is on (default), about every 15 minutes in the 
 may delay background readings. Gaps stay gaps. Data older than 7 days is removed. When the server is
 unreachable the graphs still work and the last values are shown, marked as old.
 
+## Web Desktop (server)
+
+An optional full graphical desktop of the server, in your browser: log in with a generated password
+and you get a real XFCE desktop with a menu, windows, a file manager, a terminal and any Linux GUI app
+you install, running on the server as your account. Like a VMware or VirtualBox console, but in a
+browser tab, from any PC, tablet or phone on your network.
+
+![Web Desktop in a browser](docs/screenshots/web-desktop.jpg)
+
+**Install** (Ubuntu or Debian with systemd), on the server:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Krishnawa/SyncNext/main/server/web-desktop/syncnest-desktop.sh
+sudo bash syncnest-desktop.sh install
+```
+
+It installs the desktop from your distribution's packages and prints the address and password:
+
+```
+SyncNest Web Desktop is running. Open one of these in a browser on your network:
+    https://192.168.1.20:6080        (home network)
+    https://100.101.102.103:6080        (Tailscale)
+
+    User name: youruser
+    Password:  k7mq-2xfa-rw9d-hp3c-tz8e
+```
+
+Open the address, accept the certificate warning once (the server made its own certificate), and
+sign in. The desktop fits the browser window; resize the window and the desktop follows. The panel on
+the left edge has clipboard, full screen, and keys such as Ctrl+Alt+Del.
+
+| Command | What it does |
+|---|---|
+| `sudo syncnest-desktop password` | Make a new password. The old one stops working at once. |
+| `sudo syncnest-desktop status` | Is it running, and its addresses |
+| `sudo syncnest-desktop restart` | Restart the desktop (open apps close) |
+| `sudo syncnest-desktop uninstall` | Remove it. Packages and your files stay. |
+
+Install options: `--user NAME` (the account the desktop runs as; default is the one that ran `sudo`),
+`--port 6080`, `--listen ADDRESS`, `--size 1920x1080`, `--with-firefox` (a browser inside the desktop).
+Install more apps from the desktop's terminal with `sudo apt install ...`, as on any Ubuntu PC.
+
+How it works and how it is protected:
+
+- An XFCE session runs on a virtual screen (TigerVNC `Xvnc`) as a systemd service, so it starts with
+  the server and keeps running when you close the tab: open it again and your windows are still there.
+  **Log Out** in the menu starts a fresh desktop.
+- The virtual screen has **no network port**. It listens only on a socket that only your account can
+  open. The single open port is HTTPS (noVNC served by `websockify`), and it serves nothing, not even
+  the page, until the user name and password are right. Wrong passwords are slowed down.
+- The password is 20 random characters (about 100 bits). Only a salted PBKDF2 hash is stored, in
+  `/etc/syncnest-desktop/`, readable only by that account. It is never in this repository.
+- If the `ufw` firewall is on, the port is opened only for home networks and Tailscale. **Do not
+  forward this port on your router**: anyone who gets in has your account, including `sudo`. For
+  access away from home, use Tailscale.
+- No sound, and no file drag-and-drop between your PC and the desktop: use SyncNest's Files tab for
+  files.
+
 ## Themes
 
 **Settings → Theme** has live previews. Switching fades every colour across instead of flashing.
@@ -361,7 +421,8 @@ published palettes of those editor themes ([Dracula](https://draculatheme.com),
 
 - SSH host keys are pinned: you accept the fingerprint once, and a different key is refused.
 - Password, private key and passphrase are encrypted with an AES-GCM key held in the Android Keystore.
-- Public IP addresses are rejected. Nothing new is exposed on the server.
+- Public IP addresses are rejected. Nothing new is exposed on the server, unless you install the
+  optional [Web Desktop](#web-desktop-server), which opens one HTTPS port behind a generated password.
 - The only commands the apps run are `sha256sum`, `cp` and `mv` on files you chose (every argument
   is shell-quoted and preceded by `--`), and the fixed `python3 -` health command. There is no way to
   type a command in the app.
@@ -435,6 +496,8 @@ created only after all tests pass and only with the release key.
 | Desktop: passwords not remembered on Linux | No keyring service is running; Settings shows where they are stored instead |
 | Desktop: no tray icon on Linux | Your desktop has no system tray (some GNOME setups need the AppIndicator extension); closing then quits |
 | Paste says the name is taken, or adds "(2)" | By design: SyncNest never overwrites a file |
+| Web Desktop: page does not open | `sudo syncnest-desktop status`; both lines must say `active`. Use `https://`, not `http://`. Logs: `journalctl -u syncnest-desktop -u syncnest-desktop-web` |
+| Web Desktop: password lost | `sudo syncnest-desktop password` makes a new one |
 
 ## Known limitations
 
