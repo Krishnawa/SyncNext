@@ -42,7 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -230,7 +230,7 @@ private fun Breadcrumbs(state: FileManagerState, modifier: Modifier) {
     LazyRow(modifier, state = list, verticalAlignment = Alignment.CenterVertically) {
         itemsIndexed(crumbs, key = { _, c -> c.second }) { index, (name, path) ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.animateItem()) {
-                if (index > 0) Icon(Icons.Filled.KeyboardArrowRight, null, Modifier.size(16.dp),
+                if (index > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.outline)
                 val last = index == crumbs.lastIndex
                 TextButton(onClick = { state.open(path) }, contentPadding = PaddingValues(horizontal = 6.dp)) {

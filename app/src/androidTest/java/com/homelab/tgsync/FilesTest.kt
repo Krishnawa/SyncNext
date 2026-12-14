@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -57,7 +58,7 @@ class FilesTest {
             r.write("$root/poster.jpg", ByteArrayInputStream(ByteArray(40_000)), append = false)
         }
 
-        compose.onAllNodesWithText("Files").onFirst().performClick()
+        compose.onNodeWithTag("tab-Files").performClick()
         compose.waitUntil(60_000) { shows("Inbox") }
         screenshot("7-files")
 
@@ -91,18 +92,18 @@ class FilesTest {
         }
 
         // Themes: a dark and a light one on the health screen.
-        compose.onAllNodesWithText("Settings").onFirst().performClick()
+        compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithText("Dracula").performScrollTo().performClick()
-        compose.onAllNodesWithText("Server").onFirst().performClick()
+        compose.onNodeWithTag("tab-Server").performClick()
         compose.waitUntil(60_000) { shows("CPU") }
         Thread.sleep(4000)
         screenshot("10-dracula")
-        compose.onAllNodesWithText("Settings").onFirst().performClick()
+        compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithText("Catppuccin Latte").performScrollTo().performClick()
-        compose.onAllNodesWithText("Server").onFirst().performClick()
+        compose.onNodeWithTag("tab-Server").performClick()
         Thread.sleep(4000)
         screenshot("11-latte")
-        compose.onAllNodesWithText("Settings").onFirst().performClick()
+        compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithText("Follow system").performScrollTo().performClick()
     }
 }

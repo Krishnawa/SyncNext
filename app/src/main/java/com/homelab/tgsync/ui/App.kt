@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.homelab.tgsync.R
@@ -110,7 +111,8 @@ fun AppScreen(model: MainViewModel) {
                         selected = tab == index,
                         onClick = { tab = index; openModule = null },
                         icon = { TabIcon(index) },
-                        label = { Text(title) }
+                        label = { Text(title) },
+                        modifier = Modifier.testTag("tab-$title")
                     )
                 }
             }

@@ -3,12 +3,8 @@ package com.homelab.syncnest.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -90,10 +86,9 @@ fun RoundGauge(
     val color by animateColorAsState(level, tween(600), label = "gauge")
     val track = MaterialTheme.colorScheme.surfaceVariant
     val tick = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-    val pulse = rememberInfiniteTransition(label = "glow")
-    val glow by pulse.animateFloat(
-        0.18f, 0.42f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Reverse), label = "glow"
-    )
+    // A soft halo; it brightens briefly while the needle moves, then settles.
+    val moving = kotlin.math.abs(anim.value - target.toFloat()) > max.toFloat() * 0.01f
+    val glow by animateFloatAsState(if (moving) 0.45f else 0.25f, tween(500), label = "glow")
     val fraction = if (max <= 0) 0f else (scale(shown) / scale(max)).toFloat().coerceIn(0f, 1f)
 
     Card(
