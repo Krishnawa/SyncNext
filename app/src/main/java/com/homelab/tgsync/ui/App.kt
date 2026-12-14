@@ -1,6 +1,18 @@
 package com.homelab.tgsync.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,13 +47,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.homelab.tgsync.R
 
-private val tabs = listOf("Home", "Queue", "History", "Server", "Settings")
+private val tabs = listOf("Home", "Files", "Activity", "Server", "Settings")
 
 @Composable
 private fun TabIcon(index: Int) {
     when (index) {
         0 -> Icon(Icons.Filled.Home, contentDescription = null)
-        1 -> Icon(painterResource(R.drawable.ic_queue), contentDescription = null)
+        1 -> Icon(com.homelab.syncnest.ui.AppIcons.Folder, contentDescription = null)
         2 -> Icon(painterResource(R.drawable.ic_history), contentDescription = null)
         3 -> Icon(painterResource(R.drawable.ic_storage), contentDescription = null)
         else -> Icon(Icons.Filled.Settings, contentDescription = null)
@@ -55,14 +67,25 @@ fun AppScreen(model: MainViewModel) {
     var openModule by rememberSaveable { mutableStateOf<String?>(null) }
     /** Inside the Server tab: 0 is health, 1 is storage. */
     var serverPage by rememberSaveable { mutableStateOf(0) }
+    /** Inside the Activity tab: 0 is the queue, 1 is history. */
+    var activityPage by rememberSaveable { mutableStateOf(0) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val files = model.files
     val profiles by model.profiles.collectAsState()
     val module = profiles.firstOrNull { it.id == openModule }.takeIf { tab == 0 }
 
     BackHandler(enabled = tab != 0 || module != null) {
-        if (module != null) openModule = null else tab = 0
+        when {
+            module != null -> openModule = null
+            tab == 1 && files.selected.isNotEmpty() -> files.clearSelection()
+            tab == 1 && files.dir.isNotEmpty() && files.dir != "/" && files.dir != model.settings.filesStart.trimEnd('/') -> files.up()
+            else -> tab = 0
+        }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(module?.name ?: if (tab == 0) "SyncNest" else tabs[tab]) },
@@ -95,30 +118,52 @@ fun AppScreen(model: MainViewModel) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             val width = Modifier.widthIn(max = 840.dp).fillMaxWidth()
-            when (tab) {
-                0 -> if (module == null) {
-                    Dashboard(
-                        model, width, openModule = { openModule = it }, openSettings = { tab = 4 },
-                        openHealth = { serverPage = 0; tab = 3 }
-                    )
-                } else {
-                    ModuleScreen(model, module, width, closed = { openModule = null })
-                }
-                1 -> QueueScreen(model, width)
-                2 -> HistoryScreen(model, width)
-                3 -> Column(width) {
-                    TabRow(selectedTabIndex = serverPage) {
-                        listOf("Health", "Storage").forEachIndexed { index, title ->
-                            Tab(selected = serverPage == index, onClick = { serverPage = index }, text = { Text(title) })
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(300)) { it / 6 * dir } + fadeIn(tween(300))) togetherWith
+                        (slideOutHorizontally(tween(250)) { -it / 6 * dir } + fadeOut(tween(200)))
+                },
+                label = "tab"
+            ) { shown ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    when (shown) {
+                        0 -> AnimatedContent(module?.id, label = "module") { id ->
+                            val m = profiles.firstOrNull { it.id == id }
+                            if (m == null) {
+                                Dashboard(
+                                    model, width, openModule = { openModule = it }, openSettings = { tab = 4 },
+                                    openHealth = { serverPage = 0; tab = 3 }
+                                )
+                            } else {
+                                ModuleScreen(model, m, width, closed = { openModule = null })
+                            }
                         }
-                    }
-                    if (serverPage == 0) {
-                        HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
-                    } else {
-                        StorageScreen(model, Modifier.fillMaxWidth())
+                        1 -> FilesScreen(model, width) { text -> scope.launch { snackbar.showSnackbar(text) } }
+                        2 -> Column(width) {
+                            TabRow(selectedTabIndex = activityPage) {
+                                listOf("Queue", "History").forEachIndexed { index, title ->
+                                    Tab(selected = activityPage == index, onClick = { activityPage = index }, text = { Text(title) })
+                                }
+                            }
+                            if (activityPage == 0) QueueScreen(model, Modifier.fillMaxWidth()) else HistoryScreen(model, Modifier.fillMaxWidth())
+                        }
+                        3 -> Column(width) {
+                            TabRow(selectedTabIndex = serverPage) {
+                                listOf("Health", "Storage").forEachIndexed { index, title ->
+                                    Tab(selected = serverPage == index, onClick = { serverPage = index }, text = { Text(title) })
+                                }
+                            }
+                            if (serverPage == 0) {
+                                HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
+                            } else {
+                                StorageScreen(model, Modifier.fillMaxWidth())
+                            }
+                        }
+                        else -> SettingsScreen(model, width)
                     }
                 }
-                else -> SettingsScreen(model, width)
             }
         }
     }

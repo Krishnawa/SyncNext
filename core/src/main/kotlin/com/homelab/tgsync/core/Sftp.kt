@@ -68,13 +68,27 @@ data class Volume(val totalBytes: Long, val usedBytes: Long, val freeBytes: Long
 data class FolderStats(val files: Long, val bytes: Long)
 data class ScriptResult(val exitStatus: Int, val output: String)
 
+/** One entry in a server folder, as shown by the file manager. */
+data class RemoteEntry(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val isLink: Boolean,
+    val size: Long,
+    val modified: Long,
+    val permissions: String
+)
+
+/** Something is already at [path]; nothing was replaced. */
+class FileExistsException(val path: String) : IOException("$path already exists. Nothing was replaced.")
+
 /** Thin wrapper over one SSH session. All paths are literal (no wildcard expansion). */
 class SftpRemote private constructor(
     private val session: Session,
-    private val sftp: ChannelSftp,
+    private var sftp: ChannelSftp,
     val endpoint: Endpoint
 ) : Closeable {
-    private var shellWorks = true
+    internal var shellWorks = true
 
     /** JSch treats paths as glob patterns, so wildcard characters in filenames must be escaped. */
     private fun literal(path: String) =
@@ -280,6 +294,163 @@ class SftpRemote private constructor(
         return FolderStats(files, bytes)
     }
 
+    // ---- File manager primitives. Every one refuses to replace an existing entry. ----
+
+    /** Entries of [dir], without "." and "..". Symbolic links are reported, not followed. */
+    fun list(dir: String): List<RemoteEntry> {
+        val base = dir.trimEnd('/').ifEmpty { "/" }
+        return sftp.ls(literal(base)).mapNotNull { item ->
+            val entry = item as ChannelSftp.LsEntry
+            if (entry.filename == "." || entry.filename == "..") return@mapNotNull null
+            val path = if (base == "/") "/${entry.filename}" else "$base/${entry.filename}"
+            val attrs = entry.attrs
+            val linkIsDir = attrs.isLink && runCatching { sftp.stat(literal(path)).isDir }.getOrDefault(false)
+            RemoteEntry(
+                entry.filename, path, attrs.isDir || linkIsDir, attrs.isLink, attrs.size,
+                attrs.mTime * 1000L, attrs.permissionsString
+            )
+        }
+    }
+
+    /** Details of one entry, or null if nothing is there. Links are not followed. */
+    fun entry(path: String): RemoteEntry? = try {
+        val attrs = sftp.lstat(literal(path))
+        val clean = path.trimEnd('/').ifEmpty { "/" }
+        RemoteEntry(
+            clean.substringAfterLast('/').ifEmpty { "/" }, clean, attrs.isDir, attrs.isLink, attrs.size,
+            attrs.mTime * 1000L, attrs.permissionsString
+        )
+    } catch (e: SftpException) {
+        if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw e
+    }
+
+    fun exists(path: String): Boolean = entry(path) != null
+
+    /** The user's home folder on the server. */
+    fun home(): String = runCatching { sftp.home }.getOrNull()?.takeIf { it.startsWith("/") } ?: "/"
+
+    fun makeDirectory(path: String) {
+        if (exists(path)) throw FileExistsException(path)
+        sftp.mkdir(literal(path))
+    }
+
+    /**
+     * Moves or renames [from] to [to] on the same server, never replacing anything at [to].
+     * Files use a hard link first (which fails instead of replacing); folders are checked first,
+     * because a rename onto an empty folder would silently replace it.
+     */
+    fun moveNoReplace(from: String, to: String) {
+        if (exists(to)) throw FileExistsException(to)
+        val source = entry(from) ?: throw SftpException(ChannelSftp.SSH_FX_NO_SUCH_FILE, "$from no longer exists")
+        if (!source.isDirectory && !source.isLink) {
+            val linked = runCatching { sftp.hardlink(literal(from), literal(to)) }.isSuccess
+            if (linked) {
+                sftp.rm(literal(from))
+                return
+            }
+        }
+        try {
+            sftp.rename(literal(from), literal(to))
+        } catch (e: SftpException) {
+            // Different filesystems: let the server's own mv do it (it copies, then removes).
+            if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE || e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED) throw e
+            val result = command(listOf("mv", "-n", "-T", "--", from, to))
+            if (result == null || result.exitStatus != 0 || exists(from)) {
+                throw IOException(result?.output?.trim()?.ifEmpty { null } ?: "The server could not move $from.")
+            }
+        }
+    }
+
+    /** False once the network dropped or the server closed the login. */
+    val isAlive: Boolean get() = session.isConnected && sftp.isConnected && !sftp.isClosed
+
+    /**
+     * Opens a fresh SFTP channel on the same login. Needed after a transfer was aborted midway,
+     * because the old channel may still have answers in flight and misread the next ones.
+     */
+    fun resetChannel() {
+        runCatching { sftp.disconnect() }
+        val channel = session.openChannel("sftp") as ChannelSftp
+        channel.connect(15_000)
+        channel.bulkRequests = 64
+        sftp = channel
+    }
+
+    /** Opens [path] for reading from [offset]. The caller closes the stream. */
+    fun openRead(path: String, offset: Long = 0): InputStream = sftp.get(literal(path), null, offset)
+
+    /**
+     * Like [openRead] but on a separate SFTP channel, so the data can be written back to the same
+     * server while it is read (one channel cannot read and write at the same time).
+     */
+    fun openReadSeparately(path: String): InputStream {
+        val channel = session.openChannel("sftp") as ChannelSftp
+        channel.connect(15_000)
+        val input = try {
+            channel.get(literal(path))
+        } catch (e: Exception) {
+            channel.disconnect()
+            throw e
+        }
+        return object : java.io.FilterInputStream(input) {
+            override fun close() {
+                runCatching { super.close() }
+                channel.disconnect()
+            }
+        }
+    }
+
+    /** Removes one file or link (never follows the link), or one empty folder. */
+    fun removeOne(path: String, isDirectory: Boolean) {
+        if (isDirectory) sftp.rmdir(literal(path)) else sftp.rm(literal(path))
+    }
+
+    /** Sets permission bits, for files copied without a shell. Best effort. */
+    fun chmod(path: String, mode: Int) {
+        runCatching { sftp.chmod(mode, literal(path)) }
+    }
+
+    /**
+     * Runs a program with arguments; every argument is quoted, so file names are never
+     * interpreted by the shell. Returns null when the account has no shell (SFTP only).
+     */
+    fun command(args: List<String>, timeoutMs: Long = 10 * 60_000): ScriptResult? {
+        if (!shellWorks) return null
+        val channel = session.openChannel("exec") as ChannelExec
+        try {
+            channel.setCommand(args.joinToString(" ") { quote(it) } + " 2>&1")
+            channel.inputStream = ByteArrayInputStream(ByteArray(0))
+            val out = channel.inputStream
+            channel.connect(15_000)
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000
+            val result = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (true) {
+                while (out.available() > 0) {
+                    val n = out.read(buffer)
+                    if (n < 0) break
+                    if (result.size() < 16_384) result.write(buffer, 0, n)
+                }
+                if (channel.isClosed && out.available() == 0) break
+                if (!session.isConnected) throw IOException("session is down")
+                if (System.nanoTime() > deadline) throw IOException("The server took too long to answer (timeout).")
+                Thread.sleep(20)
+            }
+            val text = result.toString("UTF-8")
+            // 126/127: no such program or the account cannot run commands.
+            if (channel.exitStatus == 127 || channel.exitStatus == 126 || "This service allows sftp connections only" in text) {
+                shellWorks = false
+                return null
+            }
+            return ScriptResult(channel.exitStatus, text)
+        } catch (e: JSchException) {
+            shellWorks = false
+            return null
+        } finally {
+            channel.disconnect()
+        }
+    }
+
     override fun close() {
         runCatching { sftp.disconnect() }
         runCatching { session.disconnect() }
@@ -381,6 +552,10 @@ fun describeError(e: Throwable): String {
     val text = generateSequence(e) { it.cause }.joinToString(" ") { "${it.javaClass.simpleName} ${it.message}" }
     return when {
         e is UntrustedHostException -> e.message!!
+        e is FileExistsException -> e.message!!
+        e is FileOpException -> e.message!!
+        e is SftpException && e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE ->
+            "Not found on the server. It may have been moved or deleted; refresh the folder."
         e is SftpException && e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED ->
             "Permission denied on the server. Check that your user can write to the destination folder."
         "Auth fail" in text || "Auth cancel" in text -> "Login failed. Check the username and password or key."

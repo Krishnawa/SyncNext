@@ -93,8 +93,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var testing by mutableStateOf(false)
         private set
 
+    /** The colour theme; the whole app recomposes (with a colour fade) when it changes. */
+    var theme by mutableStateOf(settings.theme)
+        private set
+
+    fun setTheme(id: String) {
+        settings.theme = id
+        theme = id
+    }
+
+    /** The server file manager, sharing the sync login and its pinned server key. */
+    val files = com.homelab.syncnest.ui.FileManagerState(
+        viewModelScope,
+        connect = { SftpRemote.connect(settings.serverConfig()) },
+        startDir = { settings.filesStart }
+    )
+
     init {
         SyncManager.load(app)
+    }
+
+    override fun onCleared() {
+        files.close()
+        super.onCleared()
     }
 
     private fun readForm() = with(settings) {
@@ -247,6 +268,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun testConnection() {
+        files.close()
         if (testing) return
         testing = true
         val folders = profiles.value.filter { it.enabled }.map { it.remoteDir }

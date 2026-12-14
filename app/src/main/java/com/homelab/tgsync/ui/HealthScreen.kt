@@ -138,7 +138,7 @@ fun HealthScreen(model: MainViewModel, modifier: Modifier, openSettings: () -> U
             })
 
         val s = state.snapshot ?: return@Column
-        MetricCards(s, state.rates)
+        com.homelab.syncnest.ui.HealthGauges(s, state.rates, diameter = 132.dp)
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HistoryRange.entries.forEach {

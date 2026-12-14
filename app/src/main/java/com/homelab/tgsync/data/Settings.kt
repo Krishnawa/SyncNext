@@ -57,6 +57,15 @@ class Settings(context: Context) {
     private fun flag(key: String, default: Boolean) = prefs.getBoolean(key, default)
     private fun setFlag(key: String, value: Boolean) = prefs.edit { putBoolean(key, value) }
 
+    /** Colour theme id from the shared theme list, or "system". */
+    var theme: String
+        get() = text("theme", "system")
+        set(v) = put("theme", v)
+    /** Folder the file manager opens first. */
+    var filesStart: String
+        get() = text("filesStart", "/srv/media")
+        set(v) = put("filesStart", v.trim().ifEmpty { "/" })
+
     var serverName: String
         get() = text("serverName", "homelab")
         set(v) = put("serverName", v.trim())

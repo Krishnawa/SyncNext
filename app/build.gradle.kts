@@ -15,27 +15,32 @@ android {
         applicationId = "com.homelab.tgsync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.1.0"
+        versionCode = 4
+        versionName = "2.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // A personal key kept with the project, so every build can update the installed app.
+    // The release key is never in the repository. CI writes it from encrypted GitHub secrets
+    // (see README, "Signing"). Without it, builds are signed with the local debug key and
+    // cannot update an installed release.
+    val keystore = System.getenv("SYNCNEST_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
     signingConfigs {
-        create("homelab") {
-            storeFile = rootProject.file("signing/homelab.keystore")
-            storePassword = "homelab-sync"
-            keyAlias = "homelab"
-            keyPassword = "homelab-sync"
+        if (keystore != null) {
+            create("release") {
+                storeFile = keystore
+                storePassword = System.getenv("SYNCNEST_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SYNCNEST_KEY_ALIAS")
+                keyPassword = System.getenv("SYNCNEST_KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("homelab")
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("homelab")
+            signingConfig = if (keystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -47,6 +52,8 @@ android {
         resources.excludes += setOf("META-INF/versions/**", "META-INF/LICENSE*", "META-INF/NOTICE*")
     }
     lint { checkReleaseBuilds = false }
+    // Screens shared with the desktop app: themes, round gauges and the file manager.
+    sourceSets["main"].java.srcDir("../shared-ui/src")
 }
 
 kotlin {
