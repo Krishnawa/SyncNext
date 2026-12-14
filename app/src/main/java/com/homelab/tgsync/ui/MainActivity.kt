@@ -9,7 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.homelab.syncnest.ui.SyncNestTheme
+import com.homelab.syncnest.ui.Themes
 import com.homelab.tgsync.health.HealthWorker
 import com.homelab.tgsync.sync.Scheduler
 
@@ -25,7 +28,10 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { SyncNestTheme { AppScreen(model) } }
+        setContent {
+            val palette = Themes.resolve(model.theme, isSystemInDarkTheme())
+            SyncNestTheme(palette) { AppScreen(model) }
+        }
         if (savedInstanceState == null) {
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

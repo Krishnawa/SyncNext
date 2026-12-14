@@ -13,4 +13,6 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "SyncNest"
-include(":app", ":core")
+include(":core", ":desktop")
+// The desktop build machines (Windows, Linux) do not need the Android SDK.
+if (System.getenv("SYNCNEST_DESKTOP_ONLY") == null) include(":app")

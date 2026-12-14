@@ -43,7 +43,7 @@ class AppTest {
         listOf("Movies", "Music", "Photos", "Documents").forEach {
             compose.onAllNodesWithText(it).onFirst().assertExists()
         }
-        listOf("Queue", "History", "Server", "Settings", "Home").forEach { tab ->
+        listOf("Files", "Activity", "Server", "Settings", "Home").forEach { tab ->
             compose.onAllNodesWithText(tab).onFirst().performClick()
             compose.waitForIdle()
         }

@@ -125,6 +125,20 @@ fun SettingsScreen(model: MainViewModel, modifier: Modifier) {
             ) { Text(if (model.testing) "Testing..." else "Save and test connection") }
         }
 
+        Section("Theme") {
+            com.homelab.syncnest.ui.ThemePicker(
+                model.theme, model::chooseTheme, androidx.compose.foundation.isSystemInDarkTheme()
+            )
+        }
+
+        Section("File manager") {
+            var start by remember { mutableStateOf(model.settings.filesStart) }
+            Field("Folder the Files tab opens first", start, {
+                start = it
+                model.settings.filesStart = it
+            }, keyboard = KeyboardType.Uri)
+        }
+
         Section("Notifications") {
             SwitchRow("Completed transfers", notifyCompleted) {
                 notifyCompleted = it
