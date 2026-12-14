@@ -39,6 +39,10 @@ class Palette(
     fun scheme(): ColorScheme {
         val base = if (dark) darkColorScheme() else lightColorScheme()
         fun container(c: Color) = lerp(surface, c, if (dark) 0.28f else 0.18f)
+        // Dark themes raise surfaces by lightening them; light themes by a slight grey tint, so
+        // cards and dial tracks stay visible on a white background.
+        val high = if (dark) surfaceHigh else lerp(surface, muted, 0.13f)
+        val variant = if (dark) surfaceHigh else lerp(surface, muted, 0.2f)
         return base.copy(
             primary = primary, onPrimary = on(primary),
             primaryContainer = container(primary), onPrimaryContainer = text,
@@ -50,16 +54,16 @@ class Palette(
             errorContainer = container(error), onErrorContainer = text,
             background = background, onBackground = text,
             surface = background, onSurface = text,
-            surfaceVariant = surfaceHigh, onSurfaceVariant = muted,
+            surfaceVariant = variant, onSurfaceVariant = muted,
             surfaceTint = primary,
             surfaceDim = lerp(background, Color.Black, 0.06f),
-            surfaceBright = lerp(surface, surfaceHigh, 0.5f),
-            surfaceContainerLowest = lerp(background, surface, 0.25f),
+            surfaceBright = if (dark) lerp(surface, surfaceHigh, 0.5f) else surfaceHigh,
+            surfaceContainerLowest = if (dark) lerp(background, surface, 0.25f) else surfaceHigh,
             surfaceContainerLow = lerp(background, surface, 0.6f),
             surfaceContainer = surface,
-            surfaceContainerHigh = lerp(surface, surfaceHigh, 0.5f),
-            surfaceContainerHighest = surfaceHigh,
-            outline = muted, outlineVariant = lerp(surfaceHigh, muted, 0.35f),
+            surfaceContainerHigh = lerp(surface, high, 0.5f),
+            surfaceContainerHighest = high,
+            outline = muted, outlineVariant = lerp(variant, muted, 0.35f),
             inverseSurface = text, inverseOnSurface = background, inversePrimary = lerp(primary, background, 0.4f)
         )
     }

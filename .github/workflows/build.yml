@@ -132,7 +132,7 @@ jobs:
       - name: Linux packages (.deb, .rpm and a portable archive)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q rpm fakeroot xvfb imagemagick
+          sudo apt-get update -q && sudo apt-get install -y -q rpm fakeroot xvfb imagemagick xdotool
           bash gradlew :desktop:packageDeb :desktop:packageRpm :desktop:createDistributable --no-daemon
           VERSION=$(grep -oP 'val appVersion = "\K[^"]+' desktop/build.gradle.kts)
           mkdir -p dist

@@ -424,7 +424,8 @@ fun LiveChart(title: String, values: List<Double?>, max: Double?, color: Color, 
                     val y = size.height * i / 3
                     drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 }
-                val count = 180
+                // Fill the width from the first reading, up to the last 180 kept.
+                val count = values.size.coerceAtLeast(30)
                 val step = size.width / (count - 1)
                 val start = count - values.size
                 val line = Path()

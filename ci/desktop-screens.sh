@@ -47,7 +47,9 @@ shot() { # name, screen, theme, syncOnStart, wait
   SYNCNEST_START_SCREEN=$2 "$APP" > "$SHOTS/$1.log" 2>&1 &
   local pid=$!
   sleep "$5"
-  import -window root "$SHOTS/$1.png"
+  local win
+  win=$(xdotool search --onlyvisible --name '^SyncNest$' | head -1 || true)
+  import -window "${win:-root}" "$SHOTS/$1.png"
   kill $pid 2>/dev/null || true
   wait $pid 2>/dev/null || true
   if grep -E "Exception|Error" "$SHOTS/$1.log" | grep -v -i "keyring\|dbus\|secret" | head -5 | grep -q .; then
