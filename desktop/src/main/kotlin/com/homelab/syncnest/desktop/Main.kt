@@ -148,6 +148,7 @@ fun App(model: Model) {
     LaunchedEffect(model.files.message) {
         model.files.message?.let { text ->
             model.files.message = null
+            snackbar.currentSnackbarData?.dismiss()
             scope.launch { snackbar.showSnackbar(text) }
         }
     }

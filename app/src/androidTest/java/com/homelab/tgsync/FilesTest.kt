@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -95,7 +97,7 @@ class FilesTest {
         // since a snackbar over the theme list would catch the tap.
         compose.waitUntil(30_000) { !shows("Copied 1 item here.") && !shows("Deleted 1 item.") }
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithTag("theme-dracula").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-dracula").performScrollTo().performTouchInput { click(Offset(centerX, 12f)) }
         screenshot("10a-picker")
         val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[com.homelab.tgsync.ui.MainViewModel::class.java]
         compose.waitUntil(10_000) { vm.theme == "dracula" }
@@ -105,13 +107,13 @@ class FilesTest {
         compose.mainClock.advanceTimeBy(2000)
         screenshot("10-dracula")
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithTag("theme-latte").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-latte").performScrollTo().performTouchInput { click(Offset(centerX, 12f)) }
         compose.waitUntil(10_000) { vm.theme == "latte" }
         compose.onNodeWithTag("tab-Server").performClick()
         compose.waitUntil(60_000) { shows("CPU") }
         compose.mainClock.advanceTimeBy(2000)
         screenshot("11-latte")
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithTag("theme-system").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-system").performScrollTo().performTouchInput { click(Offset(centerX, 12f)) }
     }
 }

@@ -142,7 +142,11 @@ fun AppScreen(model: MainViewModel) {
                                 ModuleScreen(model, m, width, closed = { openModule = null })
                             }
                         }
-                        1 -> FilesScreen(model, width) { text -> scope.launch { snackbar.showSnackbar(text) } }
+                        1 -> FilesScreen(model, width) { text ->
+                            // Show the newest message at once instead of queueing old ones.
+                            snackbar.currentSnackbarData?.dismiss()
+                            scope.launch { snackbar.showSnackbar(text) }
+                        }
                         2 -> Column(width) {
                             TabRow(selectedTabIndex = activityPage) {
                                 listOf("Queue", "History").forEachIndexed { index, title ->
