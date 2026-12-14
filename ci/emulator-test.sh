@@ -10,8 +10,13 @@ APP=com.homelab.tgsync
 echo "=== Instrumented tests"
 # The CI emulator is slow; a "Pixel Launcher isn't responding" dialog must not cover the app under test.
 adb shell settings put global hide_error_dialogs 1
-adb uninstall $APP || true
-adb shell mkdir -p /sdcard/Download/Telegram
+adb uninstall $APP >/dev/null 2>&1 || true
+# Shared storage is mounted a little after boot; wait until it accepts files.
+for i in $(seq 1 60); do
+  adb shell 'mkdir -p /sdcard/Download/Telegram && touch /sdcard/Download/Telegram/.probe && rm /sdcard/Download/Telegram/.probe' \
+    >/dev/null 2>&1 && break
+  sleep 3
+done
 head -c 3000000 /dev/urandom > "$T/clip.mkv"
 adb push "$T/clip.mkv" "/sdcard/Download/Telegram/Clip (2024).mkv"
 adb push "$T/clip.mkv" "/sdcard/Download/Telegram/notes.pdf"
