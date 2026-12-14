@@ -60,17 +60,26 @@ copy, and make the server's condition visible without installing a monitoring st
 
 ## Screenshots
 
-### Home
-![Home](docs/screenshots/home.png)
+Screens below are from the automated tests against a throwaway test server (so no temperature
+sensors or battery are shown).
 
-### Queue & History
-![Queue and History](docs/screenshots/history.png)
+### Desktop (Windows and Linux)
 
-### Server Health Overview
-![Server Health](docs/screenshots/health-overview.png)
+| Home, with sync and gauges | Server health |
+|---|---|
+| ![Desktop home](docs/screenshots/desktop-home.jpg) | ![Desktop health](docs/screenshots/desktop-health.jpg) |
+| **File manager** | **Light theme (GitHub Light)** |
+| ![Desktop files](docs/screenshots/desktop-files.jpg) | ![Desktop health, light theme](docs/screenshots/desktop-health-light.jpg) |
 
-### Settings
-![Settings](docs/screenshots/settings.png)
+### Android
+
+| Files | Selecting to copy, cut or delete | Health gauges |
+|---|---|---|
+| ![Android files](docs/screenshots/android-files.jpg) | ![Android selection](docs/screenshots/android-files-selected.jpg) | ![Android health](docs/screenshots/android-health.jpg) |
+
+| Home | Queue & History | Settings |
+|---|---|---|
+| ![Home](docs/screenshots/home.png) | ![Queue and History](docs/screenshots/history.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## Architecture
 

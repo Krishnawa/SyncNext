@@ -93,17 +93,20 @@ class FilesTest {
 
         // Themes: a dark and a light one on the health screen.
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithText("Dracula").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-dracula").performScrollTo().performClick()
+        compose.waitUntil(10_000) { Settings(context).theme == "dracula" }
         compose.onNodeWithTag("tab-Server").performClick()
         compose.waitUntil(60_000) { shows("CPU") }
-        Thread.sleep(4000)
+        compose.mainClock.advanceTimeBy(2000)
         screenshot("10-dracula")
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithText("Catppuccin Latte").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-latte").performScrollTo().performClick()
+        compose.waitUntil(10_000) { Settings(context).theme == "latte" }
         compose.onNodeWithTag("tab-Server").performClick()
-        Thread.sleep(4000)
+        compose.waitUntil(60_000) { shows("CPU") }
+        compose.mainClock.advanceTimeBy(2000)
         screenshot("11-latte")
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithText("Follow system").performScrollTo().performClick()
+        compose.onNodeWithTag("theme-system").performScrollTo().performClick()
     }
 }

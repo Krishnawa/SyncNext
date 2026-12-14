@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -39,26 +40,26 @@ import androidx.compose.ui.unit.dp
 fun ThemePicker(selected: String, onSelect: (String) -> Unit, systemDark: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Swatch(Themes.resolve(null, systemDark), "Follow system", selected == Themes.SYSTEM) { onSelect(Themes.SYSTEM) }
+            Swatch(Themes.resolve(null, systemDark), "Follow system", selected == Themes.SYSTEM, Themes.SYSTEM) { onSelect(Themes.SYSTEM) }
         }
         Text("Dark", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Themes.dark.forEach { p -> Swatch(p, p.name, selected == p.id) { onSelect(p.id) } }
+            Themes.dark.forEach { p -> Swatch(p, p.name, selected == p.id, p.id) { onSelect(p.id) } }
         }
         Text("Light", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Themes.light.forEach { p -> Swatch(p, p.name, selected == p.id) { onSelect(p.id) } }
+            Themes.light.forEach { p -> Swatch(p, p.name, selected == p.id, p.id) { onSelect(p.id) } }
         }
     }
 }
 
 @Composable
-private fun Swatch(p: Palette, label: String, chosen: Boolean, onClick: () -> Unit) {
+private fun Swatch(p: Palette, label: String, chosen: Boolean, tag: String, onClick: () -> Unit) {
     val ring by animateColorAsState(if (chosen) MaterialTheme.colorScheme.primary else Color.Transparent, label = "ring")
     val width by animateDpAsState(if (chosen) 3.dp else 0.dp, label = "ringWidth")
     val grow by animateFloatAsState(if (chosen) 1.04f else 1f, spring(0.5f), label = "grow")
     Column(
-        Modifier.width(120.dp).scale(grow).clip(RoundedCornerShape(16.dp))
+        Modifier.testTag("theme-$tag").width(120.dp).scale(grow).clip(RoundedCornerShape(16.dp))
             .border(width, ring, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .background(p.background)
