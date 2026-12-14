@@ -1,0 +1,39 @@
+name: Web Desktop
+
+on:
+  push:
+    paths: ['server/web-desktop/**', '.github/workflows/web-desktop.yml']
+  pull_request:
+    paths: ['server/web-desktop/**', '.github/workflows/web-desktop.yml']
+  workflow_dispatch:
+
+jobs:
+  install-and-login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install on the runner
+        run: |
+          sudo useradd -m -s /bin/bash desk
+          sudo bash server/web-desktop/syncnest-desktop.sh install --user desk | tee install.log
+          grep -q '^    Password:' install.log
+      - name: Check login, the screen socket and the open ports
+        run: |
+          PW=$(sudo syncnest-desktop password | sed -n 's/.*): //p')
+          sleep 5
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:6080/)" = 401
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -u desk:wrong https://127.0.0.1:6080/)" = 401
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -u "desk:$PW" https://127.0.0.1:6080/vnc.html)" = 200
+          sudo test -S /run/syncnest-desktop/vnc.sock
+          # The virtual screen must have no TCP port.
+          ! sudo ss -ltnp | grep -q Xvnc
+          pgrep -u desk -x xfce4-session
+          sudo syncnest-desktop status
+      - name: Logs
+        if: failure()
+        run: sudo journalctl -u syncnest-desktop -u syncnest-desktop-web --no-pager | tail -60
+      - name: Uninstall
+        run: |
+          sudo syncnest-desktop uninstall
+          ! systemctl is-active --quiet syncnest-desktop-web
