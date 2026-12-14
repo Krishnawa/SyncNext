@@ -29,7 +29,7 @@ bash gradlew :app:connectedDebugAndroidTest --no-daemon \
 
 # Screenshots from the health test (test server data only), printed so they can be inspected.
 pip install -q --break-system-packages pillow >/dev/null 2>&1 || true
-for shot in 1-overview 2-graphs 3-graphs 4-details 5-system 6-offline 7-files 8-selected 9-pasted 10-dracula 11-latte; do
+for shot in 1-overview 2-graphs 3-graphs 4-details 5-system 6-offline 7-files 8-selected 9-pasted 10a-picker 10-dracula 11-latte; do
   adb pull /data/local/tmp/shot-$shot.png "$T/shot.png" >/dev/null 2>&1 || continue
   python3 -c "from PIL import Image; im=Image.open('$T/shot.png').convert('RGB'); im.thumbnail((540,1200)); im.save('$T/shot.jpg', quality=65)"
   echo "SHOT:$shot:$(base64 -w0 "$T/shot.jpg")"

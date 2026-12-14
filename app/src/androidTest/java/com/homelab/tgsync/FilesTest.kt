@@ -94,14 +94,17 @@ class FilesTest {
         // Themes: a dark and a light one on the health screen.
         compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithTag("theme-dracula").performScrollTo().performClick()
-        compose.waitUntil(10_000) { Settings(context).theme == "dracula" }
+        screenshot("10a-picker")
+        val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[com.homelab.tgsync.ui.MainViewModel::class.java]
+        compose.waitUntil(10_000) { vm.theme == "dracula" }
+        assertEquals("dracula", Settings(context).theme)
         compose.onNodeWithTag("tab-Server").performClick()
         compose.waitUntil(60_000) { shows("CPU") }
         compose.mainClock.advanceTimeBy(2000)
         screenshot("10-dracula")
         compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithTag("theme-latte").performScrollTo().performClick()
-        compose.waitUntil(10_000) { Settings(context).theme == "latte" }
+        compose.waitUntil(10_000) { vm.theme == "latte" }
         compose.onNodeWithTag("tab-Server").performClick()
         compose.waitUntil(60_000) { shows("CPU") }
         compose.mainClock.advanceTimeBy(2000)
