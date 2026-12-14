@@ -2,11 +2,13 @@
 
 **Your personal cloud. Your files. Your server.**
 
-SyncNest is an Android app that copies your files to your own Ubuntu server over SFTP, and shows how
-that server is doing. There is no cloud account and no extra service to run: it uses the SSH server
-you already have.
+SyncNest copies your files to your own Ubuntu server over SFTP, lets you manage the files on it, and
+shows how that server is doing. It runs on **Android, Windows and Linux**. There is no cloud account
+and no extra service to run: it uses the SSH server you already have.
 
-**Latest version: 2.1.0** · Android 8.0 or newer · app ID `com.homelab.tgsync`
+**Latest version: 2.2.0** · Android 8.0+ · Windows 10/11 (x64) · Linux x64 (.deb, .rpm or portable)
+
+[**Download the latest release**](../../releases/latest)
 
 ## Contents
 
@@ -16,9 +18,12 @@ you already have.
 - [Architecture](#architecture)
 - [Server setup](#server-setup)
 - [Installing the app](#installing-the-app)
+- [Desktop app (Windows and Linux)](#desktop-app-windows-and-linux)
 - [Connecting](#connecting)
 - [File synchronization](#file-synchronization)
+- [File manager](#file-manager)
 - [Server Health Dashboard](#server-health-dashboard)
+- [Themes](#themes)
 - [Security](#security)
 - [Permissions and privacy](#permissions-and-privacy)
 - [Building](#building)
@@ -35,17 +40,21 @@ copy, and make the server's condition visible without installing a monitoring st
 - Sync modules for Movies, Music, Photos, Documents and any number of custom folders
 - Resumable uploads through temporary files, with optional SHA-256 verification
 - Manual, on-launch and scheduled sync; a queue with pause and cancel; history; notifications
+- **File manager** for the server: browse, copy, cut, paste, move, rename, new folder, delete,
+  upload and download, without ever overwriting a file
 - Server disk space and folder sizes
-- Server Health Dashboard: CPU, temperatures, memory, disks, network, battery, power, services,
-  with graphs over 1 hour to 7 days
+- Server Health Dashboard with **animated round gauges** for CPU, RAM, temperatures, disk, network
+  and battery, plus graphs (1 hour to 7 days on Android, live charts on desktop)
+- **19 colour themes**, dark and light, with smooth transitions and animations
+- **Desktop app** for Windows and Linux with the same engine, a system tray and timed sync
 - Works on your home network and, away from home, over Tailscale
 
 ## What SyncNest does and does not do
 
 | | What it means | In SyncNest? |
 |---|---|---|
-| File synchronization | Copying files from the device to the server | **Yes**, one way: device to server. Nothing is deleted or downloaded. |
-| Remote file browsing | Opening and managing files that are on the server | **No.** The Storage page shows only folder sizes and file counts. |
+| File synchronization | Copying files from the device to the server | **Yes**, one way: device to server. Sync never deletes anything; downloads are done by hand in Files. |
+| Remote file management | Browsing and organising files that are on the server | **Yes**, in the Files tab: copy, cut and paste, move, rename, new folder, delete (after confirmation), upload, download. Never overwrites. |
 | Server monitoring | Reading the server's health | **Yes**, read-only. It cannot restart, configure or control anything. |
 | Media streaming | Playing your movies and music from the server | **No.** Use a media server such as [Jellyfin](https://jellyfin.org) and point it at the synced folders. |
 
@@ -66,26 +75,28 @@ copy, and make the server's condition visible without installing a monitoring st
 ## Architecture
 
 ```
-Android device                                             Ubuntu server
+Android / Windows / Linux                                  Ubuntu server
 ┌──────────────────────────────────────────┐              ┌───────────────────────────┐
-│ app  Compose UI · WorkManager · Room     │              │ OpenSSH (port 22)         │
-│      Keystore-encrypted credentials      │   SSH/SFTP   │  ├─ SFTP subsystem  ◀─ files
-│ core sync engine · SFTP client           │─────────────▶│  ├─ sha256sum   ◀─ verification
-│      monitor client · parser · rates     │  LAN or      │  └─ python3 -   ◀─ health script
-│      syncnest_monitor.py (sent to server)│  Tailscale   │        reads /proc, /sys  │
+│ app      Android: WorkManager · Room     │              │ OpenSSH (port 22)         │
+│ desktop  Compose Desktop · tray · keyring│   SSH/SFTP   │  ├─ SFTP subsystem  ◀─ files
+│ shared-ui  gauges · themes · file manager│─────────────▶│  ├─ cp, mv, sha256sum ◀─ file ops
+│ core  sync engine · SFTP · file ops      │  LAN or      │  └─ python3 -   ◀─ health script
+│       monitor client · parser · rates    │  Tailscale   │        reads /proc, /sys  │
 └──────────────────────────────────────────┘              └───────────────────────────┘
 ```
 
 | Path | Contents |
 |---|---|
-| `core/` | Plain Kotlin, no Android: transfer engine, SSH/SFTP, monitor script, parsing, rates, graph statistics |
+| `core/` | Plain Kotlin, no Android: transfer engine, SSH/SFTP, file manager operations, monitor script, parsing, rates, graph statistics |
+| `shared-ui/` | Compose screens used by both apps: round gauges, themes and theme picker, file manager, health details |
+| `desktop/` | The Windows and Linux app (Compose Multiplatform): settings, keyring, sync folders, tray |
 | `app/…/data` | Profiles, settings and secrets, sync history database, health history database, file sources |
 | `app/…/sync` | Upload queue, background jobs, notifications |
 | `app/…/health` | Health readings and the 15-minute background sampler |
 | `app/…/ui` | Screens and graphs |
 | `ci/`, `.github/` | Tests on a throwaway server and emulator, and the release job |
 
-**Technology:** Kotlin 2.0, Jetpack Compose (Material 3, light and dark), WorkManager, Room,
+**Technology:** Kotlin 2.0, Jetpack Compose and Compose Multiplatform 1.7 (Material 3), WorkManager, Room,
 Android Keystore, [JSch (mwiede fork)](https://github.com/mwiede/jsch) with Bouncy Castle.
 Gradle 8.9, compile and target SDK 35, minimum SDK 26.
 
@@ -135,11 +146,15 @@ and checksums then require downloading each file again.
 
 ## Installing the app
 
-1. Open the latest [release](../../releases/latest) and download `SyncNest-<version>.apk` on the device.
+1. Open the latest [release](../../releases/latest) and download `SyncNest-<version>-android.apk` on the device.
 2. Open it and allow your browser or file manager to install apps when Android asks.
 3. **Updating: install over the existing app. Do not uninstall**, or settings and history are lost.
 
-To check the download: `sha256sum -c SyncNest-<version>.apk.sha256`.
+> **Coming from 2.1 or older?** Version 2.2.0 is signed with a new key, so Android will not install it
+> over the old app. Uninstall the old SyncNest once, install 2.2.0, and enter your server settings
+> again. Updates after 2.2.0 install over it normally.
+
+To check a download, compare it with `SHA256SUMS.txt` from the release: `sha256sum -c --ignore-missing SHA256SUMS.txt`.
 
 **First run:** open **Settings**, enter the addresses, user name and password or key, tap
 **Save and test connection**, compare the fingerprint and tap **Trust**. Then choose a source folder
@@ -155,6 +170,38 @@ Example values (use your own):
 | Port | `22` |
 | User name | `youruser` |
 | Password | `use-a-long-passphrase-here` |
+
+## Desktop app (Windows and Linux)
+
+The desktop app does what the Android app does, on a PC: sync folders to the server, manage server
+files, and watch its health.
+
+| System | Download | Install |
+|---|---|---|
+| Windows 10/11 | `SyncNest-<version>-windows-x64.msi` | Double-click. Installs for your user only, no admin needed. Windows SmartScreen may warn because the installer is not code-signed: **More info → Run anyway**. |
+| Windows, no install | `SyncNest-<version>-windows-x64-portable.zip` | Unzip anywhere and run `SyncNest\SyncNest.exe`. |
+| Ubuntu, Debian, Mint | `SyncNest-<version>-linux-amd64.deb` | `sudo apt install ./SyncNest-<version>-linux-amd64.deb`, then start SyncNest from the menu. |
+| Fedora, openSUSE | `SyncNest-<version>-linux-x86_64.rpm` | `sudo dnf install ./SyncNest-<version>-linux-x86_64.rpm` |
+| Any x64 Linux | `SyncNest-<version>-linux-x64-portable.tar.gz` | `tar xzf …` and run `SyncNest/bin/SyncNest`. |
+
+Java is bundled; nothing else is needed.
+
+**First run:** open **Settings**, enter the server address (and Tailscale address if you have one),
+user name, and a password or an SSH key file, then **Save and test connection** and **Trust** the
+fingerprint, as on Android. Then add folders under **Sync**.
+
+- **Sync folders:** pick a folder on the PC, a kind (Movies, Music, Photos, Documents or Custom) and
+  the server folder. **Sync all** or each folder's ▶ uploads new files. The same rules as Android
+  apply: files are only read, nothing is overwritten, uploads resume.
+- **Automatic sync:** Off, every 15 minutes, hourly, every 6 hours or daily. While it is on, closing the
+  window keeps SyncNest in the system tray; use **Quit** in the tray menu to stop it.
+- **Passwords** are stored in the system keyring (Windows Credential Manager, or GNOME Keyring /
+  KWallet on Linux). Where no keyring is available they go to a file only your user can read, and
+  Settings says which.
+- **Settings folder:** `%APPDATA%\SyncNest` on Windows, `~/.config/syncnest` on Linux
+  (`config.json` and `history.jsonl`).
+- **Keyboard (Files):** Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+A select all, F2 rename,
+  Delete, F5 refresh, Esc clear selection.
 
 ## Connecting
 
@@ -196,6 +243,32 @@ Rules:
 - **Pause** keeps the partial upload; **Cancel** during a transfer removes it.
 - Scheduled sync stays on Wi-Fi unless a module allows mobile data.
 - Music can be arranged by artist/album or genre, photos by year/month. This applies to new uploads.
+
+## File manager
+
+The **Files** tab (Android and desktop) shows the server's folders, starting in `/srv/media` (change
+it in Settings).
+
+- **Open** a folder by tapping it; the bar at the top jumps back to any parent folder.
+- **Select** with a long press (Android) or by clicking a file; a bar with Copy, Cut, Rename, Download
+  and Delete slides up.
+- **Copy** or **Cut**, open the target folder, then **Paste here**. Cut and paste moves the items.
+- **⋮** on any item: open, copy, cut, paste into a folder, rename, download, properties, delete.
+- **Upload** sends files from the device into the open folder; **Download** saves files to a folder
+  you pick on the device.
+- **Search** filters the folder by name; the menu sorts by name, size or date and shows hidden files.
+
+Safety rules:
+
+- Nothing is ever replaced. A pasted, uploaded or downloaded item whose name is taken gets a free
+  name such as `Holiday (2).mkv`, and renaming onto an existing name is refused.
+- Uploads and copies go to a hidden `.part` file first and only get their name when complete, so
+  Jellyfin never sees half a file. A cancelled upload is removed.
+- **Delete is permanent**: there is no recycle bin on the server. SyncNest always asks first and lists
+  what will go.
+- Copies and moves use the server's own `cp` and `mv` when the account has a shell (fast, no traffic
+  through the device). Accounts limited to SFTP still work: copies are streamed through the device.
+- Links are shown but never followed when deleting.
 
 ## Server Health Dashboard
 
@@ -251,19 +324,46 @@ page is open, and, if the switch is on (default), about every 15 minutes in the 
 may delay background readings. Gaps stay gaps. Data older than 7 days is removed. When the server is
 unreachable the graphs still work and the last values are shown, marked as old.
 
+## Themes
+
+**Settings → Theme** has live previews. Switching fades every colour across instead of flashing.
+
+| Dark | Light |
+|---|---|
+| SyncNest Midnight (default) | SyncNest Daylight (default) |
+| Dracula | Catppuccin Latte |
+| Nord | GitHub Light |
+| Catppuccin Mocha | Solarized Light |
+| Tokyo Night | Nord Snow |
+| Gruvbox Dark | Gruvbox Light |
+| One Dark | Rosé Pine Dawn |
+| Rosé Pine | Sakura |
+| Solarized Dark | Mint |
+| AMOLED Black | |
+
+**Follow system** picks Midnight or Daylight to match the device's dark mode. The colours come from the
+published palettes of those editor themes ([Dracula](https://draculatheme.com),
+[Nord](https://www.nordtheme.com), [Catppuccin](https://catppuccin.com),
+[Tokyo Night](https://github.com/folke/tokyonight.nvim), [Gruvbox](https://github.com/morhetz/gruvbox),
+[One Dark](https://github.com/atom/one-dark-ui), [Rosé Pine](https://rosepinetheme.com),
+[Solarized](https://ethanschoonover.com/solarized/), [GitHub Primer](https://primer.style)).
+
 ## Security
 
 - SSH host keys are pinned: you accept the fingerprint once, and a different key is refused.
 - Password, private key and passphrase are encrypted with an AES-GCM key held in the Android Keystore.
 - Public IP addresses are rejected. Nothing new is exposed on the server.
-- The only commands the app runs are `sha256sum -- <file>` (the file name is shell-quoted) and the
-  fixed `python3 -` health command. There is no way to type a command in the app.
+- The only commands the apps run are `sha256sum`, `cp` and `mv` on files you chose (every argument
+  is shell-quoted and preceded by `--`), and the fixed `python3 -` health command. There is no way to
+  type a command in the app.
 - The health script only reads. It does not use root, change permissions, or touch fans or thermal
   settings.
 - Choose a strong password or a key. Anyone who has your login has whatever that account can do, not
   only what SyncNest does with it; consider a separate account without `sudo`.
-- The signing key in `signing/` is what lets updates install over each other. **Keep this repository
-  private.** Anyone with that key can build an app that Android accepts as an update.
+- The Android signing key is **not** in this repository. Release builds read it from encrypted
+  GitHub Actions secrets (see [Building](#building)). The key used up to 2.1 was in the repository and
+  is retired; that is why 2.2.0 needs a one-time reinstall.
+- Desktop passwords are kept in the operating system's keyring, never in `config.json`.
 
 ## Permissions and privacy
 
@@ -280,19 +380,31 @@ your device and your server. App data is excluded from Android cloud backup.
 
 ## Building
 
-Requires JDK 17 and the Android SDK (API 35).
+Requires JDK 17. The Android app also needs the Android SDK (API 35).
 
 ```bash
-./gradlew :core:test              # tests; SSH tests need SFTP_TEST_PORT, SFTP_TEST_USER, SFTP_TEST_KEY
-./gradlew :app:assembleRelease    # app/build/outputs/apk/release/app-release.apk
+./gradlew :core:test                 # tests; SSH tests need SFTP_TEST_PORT, SFTP_TEST_USER, SFTP_TEST_KEY
+./gradlew :app:assembleRelease       # Android: app/build/outputs/apk/release/app-release.apk
+./gradlew :desktop:run               # run the desktop app
+./gradlew :desktop:packageDeb        # or packageRpm on Linux, packageMsi on Windows
 ```
 
-GitHub Actions does this on every push: engine and monitor tests against a real SSH server, then on an
-Android 14 emulator an upgrade from the earlier versions and the app tests.
+To build only the desktop app on a machine without the Android SDK, set `SYNCNEST_DESKTOP_ONLY=1`.
 
-**Publishing a release:** set `versionName` and `versionCode`, add `docs/release-notes/vX.Y.Z.md`, and
-on GitHub open **Actions → Build APK → Run workflow** on `main` with **publish** ticked. Pushing a tag
-`vX.Y.Z` does the same. The release is created only after all tests pass.
+GitHub Actions does this on every push: engine, file manager and monitor tests against a real SSH
+server; the app tests on an Android 14 emulator; Windows and Linux packages; and the Linux desktop app
+run against a test server, checking that a sync uploads.
+
+**Signing.** Without a key, Android builds are signed with a throwaway debug key, which cannot update an
+installed release. Release builds need four repository secrets (**Settings → Secrets and variables →
+Actions**): `SYNCNEST_KEYSTORE_BASE64` (the keystore file, base64-encoded), `SYNCNEST_KEYSTORE_PASSWORD`,
+`SYNCNEST_KEY_ALIAS` and `SYNCNEST_KEY_PASSWORD`. Keep a private backup of the keystore: if it is lost,
+later versions cannot update the installed app.
+
+**Publishing a release:** set `versionName` and `versionCode` in `app/build.gradle.kts` and `appVersion`
+in `desktop/build.gradle.kts`, add `docs/release-notes/vX.Y.Z.md`, and on GitHub open **Actions → Build →
+Run workflow** on `main` with **publish** ticked. Pushing a tag `vX.Y.Z` does the same. The release is
+created only after all tests pass and only with the release key.
 
 ## Troubleshooting
 
@@ -309,11 +421,20 @@ on GitHub open **Actions → Build APK → Run workflow** on `main` with **publi
 | Services show "Unknown" | `systemctl` could not be queried by your user |
 | Graphs have gaps | The app was closed or Android delayed the background reading |
 | Large upload stops | Set the app's battery usage to **Unrestricted** |
+| Android says "App not installed" when updating to 2.2.0 | The signing key changed: uninstall the old version once, then install |
+| Windows SmartScreen blocks the installer | **More info → Run anyway**; the installer is not code-signed |
+| Desktop: passwords not remembered on Linux | No keyring service is running; Settings shows where they are stored instead |
+| Desktop: no tray icon on Linux | Your desktop has no system tray (some GNOME setups need the AppIndicator extension); closing then quits |
+| Paste says the name is taken, or adds "(2)" | By design: SyncNest never overwrites a file |
 
 ## Known limitations
 
 - One server and one user
-- One-way sync; no downloading, browsing or deleting of server files
+- One-way sync; the file manager downloads only files you pick, not whole folders
+- Deleting on the server is permanent; there is no recycle bin
+- The desktop app has no history graphs over days yet (live charts only), and runs sync only while
+  it is open or in the tray
+- The Windows installer and app are not code-signed
 - Android decides when background work runs, and Android 15+ limits background transfers to about
   6 hours a day
 - Drive wear and SMART health need root and are not read; only NVMe temperature, model and state
@@ -324,9 +445,9 @@ on GitHub open **Actions → Build APK → Run workflow** on `main` with **publi
 
 ## Roadmap
 
-Ideas, **not implemented**: remote file browser and downloads, two-way or offline sync, Jellyfin
+Ideas, **not implemented**: folder downloads, a server recycle bin, two-way or offline sync, Jellyfin
 library refresh, temperature or disk alerts, SMART health through an opt-in privileged helper,
-several servers, a Backups module.
+several servers, a Backups module, macOS build.
 
 ## License
 

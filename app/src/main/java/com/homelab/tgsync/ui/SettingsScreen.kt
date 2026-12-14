@@ -127,7 +127,7 @@ fun SettingsScreen(model: MainViewModel, modifier: Modifier) {
 
         Section("Theme") {
             com.homelab.syncnest.ui.ThemePicker(
-                model.theme, model::setTheme, androidx.compose.foundation.isSystemInDarkTheme()
+                model.theme, model::chooseTheme, androidx.compose.foundation.isSystemInDarkTheme()
             )
         }
 

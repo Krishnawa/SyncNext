@@ -97,7 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(settings.theme)
         private set
 
-    fun setTheme(id: String) {
+    fun chooseTheme(id: String) {
         settings.theme = id
         theme = id
     }
