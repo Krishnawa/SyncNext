@@ -91,7 +91,9 @@ class FilesTest {
             assertEquals(null, r.size("$root/Movies/Holiday (2024).mkv"))
         }
 
-        // Themes: a dark and a light one on the health screen.
+        // Themes: a dark and a light one on the health screen. Wait for the file messages to go,
+        // since a snackbar over the theme list would catch the tap.
+        compose.waitUntil(30_000) { !shows("Copied 1 item here.") && !shows("Deleted 1 item.") }
         compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithTag("theme-dracula").performScrollTo().performClick()
         screenshot("10a-picker")
