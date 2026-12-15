@@ -97,6 +97,11 @@ fun WebDesktopView(url: String, onTitle: (String) -> Unit = {}, close: () -> Uni
                             // Only the relay on this device; anything else opens nowhere.
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                                 request.url.host != "127.0.0.1"
+                            override fun onReceivedError(
+                                view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError
+                            ) {
+                                android.util.Log.d("SyncNestWeb", "load error ${error.errorCode} ${error.description} ${request.url.path}")
+                            }
                             override fun onPageFinished(view: WebView, url: String?) {
                                 loading = false
                             }

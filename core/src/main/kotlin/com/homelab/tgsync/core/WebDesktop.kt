@@ -191,7 +191,8 @@ class WebDesktopProxy(
     private val auth = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
     private val cookie = token()
     @Volatile private var entryKey: String? = token()
-    private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    // Explicitly IPv4: on Android getLoopbackAddress() is ::1, and the page is opened at 127.0.0.1.
+    private val server = ServerSocket(0, 50, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     private val closed = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "web-desktop-proxy").apply { isDaemon = true } }
 
