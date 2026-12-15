@@ -61,6 +61,13 @@ fun WebDesktopView(url: String, onTitle: (String) -> Unit = {}, close: () -> Uni
     var loading by remember { mutableStateOf(true) }
     var view by remember { mutableStateOf<WebView?>(null) }
     BackHandler(onBack = close)
+    // The password field's keyboard would otherwise stay open over the desktop.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+    }
     DisposableEffect(Unit) {
         onDispose { view?.destroy() }
     }
