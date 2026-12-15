@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -364,6 +365,35 @@ private fun NotSetUp() {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Connect to your server first: enter its address and login in Settings, then test the connection.")
             Button(onClick = { currentScreen = Screen.SETTINGS }) { Text("Open settings") }
+        }
+    }
+}
+
+// ---------------- Web Desktop ----------------
+
+@Composable
+fun WebDesktopScreen(model: Model) {
+    ScrollPage("Web Desktop") {
+        if (!model.configured) {
+            NotSetUp()
+            return@ScrollPage
+        }
+        com.homelab.syncnest.ui.WebDesktopPanel(model.webDesktop, "Open Web Desktop", Modifier.widthIn(max = 760.dp))
+        // Used by the CI screenshots: open it as soon as it has been found.
+        val auto = remember { System.getenv("SYNCNEST_OPEN_WEB_DESKTOP") == "1" }
+        val ready = model.webDesktop.status is com.homelab.syncnest.ui.WdStatus.Ready
+        LaunchedEffect(ready) { if (auto && ready) model.webDesktop.open() }
+        model.webDesktopNote?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Card(Modifier.widthIn(max = 760.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Tips", style = MaterialTheme.typography.titleMedium)
+                Text("• The desktop resizes to the window. Use F11 for full screen.")
+                Text("• The panel on the left edge has the clipboard and keys such as Ctrl+Alt+Del.")
+                Text("• Closing the window leaves your apps running on the server; open it again to continue.")
+                Text("• Move files between this PC and the server with the Files screen.")
+            }
         }
     }
 }

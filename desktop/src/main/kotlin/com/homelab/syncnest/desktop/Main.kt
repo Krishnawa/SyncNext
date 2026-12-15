@@ -56,15 +56,16 @@ import com.homelab.syncnest.ui.Themes
 import kotlinx.coroutines.launch
 import javax.swing.UIManager
 
-const val APP_VERSION = "2.2.0"
+const val APP_VERSION = "2.3.0"
 
-enum class Screen(val label: String) { HOME("Home"), FILES("Files"), HEALTH("Health"), SYNC("Sync"), HISTORY("History"), SETTINGS("Settings") }
+enum class Screen(val label: String) { HOME("Home"), FILES("Files"), HEALTH("Health"), DESKTOP("Desktop"), SYNC("Sync"), HISTORY("History"), SETTINGS("Settings") }
 
 @Composable
 private fun icon(s: Screen): ImageVector = when (s) {
     Screen.HOME -> AppIcons.Dashboard
     Screen.FILES -> AppIcons.Folder
     Screen.HEALTH -> AppIcons.Speed
+    Screen.DESKTOP -> AppIcons.Desktop
     Screen.SYNC -> AppIcons.Sync
     Screen.HISTORY -> AppIcons.History
     Screen.SETTINGS -> Icons.Filled.Settings
@@ -189,6 +190,7 @@ fun App(model: Model) {
                         Screen.HOME -> HomeScreen(model)
                         Screen.FILES -> FilesScreen(model)
                         Screen.HEALTH -> HealthScreen(model)
+                        Screen.DESKTOP -> WebDesktopScreen(model)
                         Screen.SYNC -> SyncScreen(model)
                         Screen.HISTORY -> HistoryScreen(model)
                         Screen.SETTINGS -> SettingsScreen(model)

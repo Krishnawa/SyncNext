@@ -71,6 +71,34 @@ shot settings SETTINGS latte false 8
 shot health-light HEALTH github false 14
 shot sync SYNC nord false 8
 
+# The Web Desktop, when the job installed one on this machine: its screen, then the real thing
+# opened from the app in a browser app window through the app's local signed-in relay.
+if [ -n "${WD_PASSWORD:-}" ]; then
+  printf 'webDesktopPassword=%s\n' "$WD_PASSWORD" >> "$CONF/secrets.properties"
+  shot webdesktop DESKTOP mocha false 12
+  write_config mocha false
+  SYNCNEST_START_SCREEN=DESKTOP SYNCNEST_OPEN_WEB_DESKTOP=1 "$APP" > "$SHOTS/wd-open.log" 2>&1 &
+  pid=$!
+  connected=""
+  for i in $(seq 1 45); do
+    # noVNC titles the page "<desktop name> - noVNC" once the desktop is connected.
+    connected=$(xdotool search --onlyvisible --name ' - noVNC' 2>/dev/null | head -1 || true)
+    [ -n "$connected" ] && break
+    sleep 2
+  done
+  sleep 6
+  import -window root "$SHOTS/webdesktop-window.png"
+  kill $pid 2>/dev/null || true
+  pkill -f web-desktop-browser 2>/dev/null || true
+  if [ -z "$connected" ]; then
+    echo "=== The Web Desktop did not connect. App log:"; head -60 "$SHOTS/wd-open.log"
+    ls /usr/bin | grep -E 'chrom|edge|brave' || echo "(no Chromium-based browser on this runner)"
+    command -v google-chrome chromium chromium-browser microsoft-edge >/dev/null && exit 1
+  else
+    echo "Web Desktop opened and connected from the desktop app."
+  fi
+fi
+
 kill $XVFB || true
 for f in "$SHOTS"/*.png; do
   n=$(basename "$f" .png)

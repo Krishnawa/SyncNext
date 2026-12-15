@@ -107,6 +107,14 @@ class Settings(context: Context) {
         get() = secret("passphrase")
         set(v) = setSecret("passphrase", v)
 
+    /** The server's Web Desktop: its password (encrypted like the SSH password) and pinned certificate. */
+    var webDesktopPassword: String
+        get() = secret("webDesktopPassword")
+        set(v) = setSecret("webDesktopPassword", v)
+    var webDesktopPin: String
+        get() = text("webDesktopPin", "")
+        set(v) = put("webDesktopPin", v)
+
     var notifyCompleted: Boolean
         get() = flag("notifyCompleted", true)
         set(v) = setFlag("notifyCompleted", v)

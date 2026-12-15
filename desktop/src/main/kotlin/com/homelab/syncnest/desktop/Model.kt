@@ -118,6 +118,24 @@ class Model(private val scope: CoroutineScope) {
 
     val files = FileManagerState(scope, ::connect) { config.filesStart }
 
+    var webDesktopNote by mutableStateOf<String?>(null)
+
+    /** The server's Web Desktop, opened in a window of its own through a local signed-in proxy. */
+    val webDesktop = com.homelab.syncnest.ui.WebDesktopState(
+        scope, ::connect, { config.username },
+        object : com.homelab.syncnest.ui.WebDesktopStore {
+            override var password: String
+                get() = Secrets.get("webDesktopPassword").orEmpty()
+                set(v) = Secrets.set("webDesktopPassword", v.ifEmpty { null })
+            override var pin: String
+                get() = Secrets.get("webDesktopPin").orEmpty()
+                set(v) = Secrets.set("webDesktopPin", v.ifEmpty { null })
+        },
+        onOpen = { url ->
+            webDesktopNote = runCatching { WebWindow.open(url) }.getOrElse { "Could not open a browser: ${it.message}" }
+        }
+    )
+
     data class Sample(val time: Long, val cpu: Double?, val ram: Double?, val down: Double?, val up: Double?, val temp: Double?)
 
     val configured get() = config.host.isNotBlank() && config.username.isNotBlank() && config.trusted.isNotEmpty()
@@ -316,5 +334,6 @@ class Model(private val scope: CoroutineScope) {
         control?.stop(StopReason.SYSTEM)
         stopHealth()
         files.close()
+        webDesktop.close()
     }
 }

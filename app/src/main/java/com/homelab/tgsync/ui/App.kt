@@ -157,14 +157,17 @@ fun AppScreen(model: MainViewModel) {
                         }
                         3 -> Column(width) {
                             TabRow(selectedTabIndex = serverPage) {
-                                listOf("Health", "Storage").forEachIndexed { index, title ->
-                                    Tab(selected = serverPage == index, onClick = { serverPage = index }, text = { Text(title) })
+                                listOf("Health", "Storage", "Desktop").forEachIndexed { index, title ->
+                                    Tab(
+                                        selected = serverPage == index, onClick = { serverPage = index }, text = { Text(title) },
+                                        modifier = Modifier.testTag("server-$title")
+                                    )
                                 }
                             }
-                            if (serverPage == 0) {
-                                HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
-                            } else {
-                                StorageScreen(model, Modifier.fillMaxWidth())
+                            when (serverPage) {
+                                0 -> HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
+                                1 -> StorageScreen(model, Modifier.fillMaxWidth())
+                                else -> WebDesktopTab(model, Modifier.fillMaxWidth())
                             }
                         }
                         else -> SettingsScreen(model, width)
@@ -172,6 +175,16 @@ fun AppScreen(model: MainViewModel) {
                 }
             }
         }
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        model.webDesktopUrl != null,
+        enter = androidx.compose.animation.fadeIn(tween(250)) + androidx.compose.animation.scaleIn(tween(300), initialScale = 0.96f),
+        exit = androidx.compose.animation.fadeOut(tween(200))
+    ) {
+        // Keeps the last address while the exit animation runs.
+        val url = remember { mutableStateOf("") }.apply { model.webDesktopUrl?.let { value = it } }.value
+        if (url.isNotEmpty()) WebDesktopView(url, onTitle = { model.webDesktopTitle = it }) { model.webDesktopUrl = null }
     }
 
     model.message?.let { text ->

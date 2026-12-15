@@ -6,7 +6,7 @@ SyncNest copies your files to your own Ubuntu server over SFTP, lets you manage 
 shows how that server is doing. It runs on **Android, Windows and Linux**. There is no cloud account
 and no extra service to run: it uses the SSH server you already have.
 
-**Latest version: 2.2.1** · Android 8.0+ · Windows 10/11 (x64) · Linux x64 (.deb, .rpm or portable)
+**Latest version: 2.3.0** · Android 8.0+ · Windows 10/11 (x64) · Linux x64 (.deb, .rpm or portable)
 
 [**Download the latest release**](../../releases/latest)
 
@@ -48,6 +48,8 @@ copy, and make the server's condition visible without installing a monitoring st
   and battery, plus graphs (1 hour to 7 days on Android, live charts on desktop)
 - **19 colour themes**, dark and light, with smooth transitions and animations
 - **Desktop app** for Windows and Linux with the same engine, a system tray and timed sync
+- **Web Desktop** built in: open the server's own graphical desktop from any of the apps, signed in
+  for you and with no certificate warning
 - Works on your home network and, away from home, over Tailscale
 
 ## What SyncNest does and does not do
@@ -57,7 +59,7 @@ copy, and make the server's condition visible without installing a monitoring st
 | File synchronization | Copying files from the device to the server | **Yes**, one way: device to server. Sync never deletes anything; downloads are done by hand in Files. |
 | Remote file management | Browsing and organising files that are on the server | **Yes**, in the Files tab: copy, cut and paste, move, rename, new folder, delete (after confirmation), upload, download. Never overwrites. |
 | Server monitoring | Reading the server's health | **Yes**, read-only. It cannot restart, configure or control anything. |
-| Remote desktop | Using the server's own graphical desktop | **Yes, optional**: the [Web Desktop](#web-desktop-server) is a separate script you install on the server. The apps do not need it. |
+| Remote desktop | Using the server's own graphical desktop | **Yes, optional**: install the [Web Desktop](#web-desktop-server) on the server once, then open it from any SyncNest app (Android: Server → Desktop; Windows/Linux: Desktop). |
 | Media streaming | Playing your movies and music from the server | **No.** Use a media server such as [Jellyfin](https://jellyfin.org) and point it at the synced folders. |
 
 ## Screenshots
@@ -362,8 +364,15 @@ SyncNest Web Desktop is running. Open one of these in a browser on your network:
     Password:  k7mq-2xfa-rw9d-hp3c-tz8e
 ```
 
-Open the address, accept the certificate warning once (the server made its own certificate), and
-sign in. The desktop fits the browser window; resize the window and the desktop follows. The panel on
+**From the SyncNest apps (easiest).** Android: **Server → Desktop**. Windows and Linux: **Desktop** in
+the side bar. The app finds the Web Desktop over its SSH login, shows its address, and asks once for
+the password. **Open** shows the desktop inside the app on Android, and in a window of its own on
+Windows and Linux (Edge, Chrome, Chromium or Brave in app mode; otherwise your default browser).
+There is no certificate warning and no login box: the app checks the server's certificate itself
+(read over SSH, so it cannot be faked) and signs in for you. See [how the apps connect](#how-the-apps-open-the-web-desktop).
+
+**From any browser.** Open the address, accept the certificate warning once (the server made its own
+certificate), and sign in. The desktop fits the browser window; resize the window and the desktop follows. The panel on
 the left edge has clipboard, full screen, and keys such as Ctrl+Alt+Del.
 
 | Command | What it does |
@@ -392,6 +401,20 @@ How it works and how it is protected:
   access away from home, use Tailscale.
 - No sound, and no file drag-and-drop between your PC and the desktop: use SyncNest's Files tab for
   files.
+
+### How the apps open the Web Desktop
+
+- The app reads `/etc/syncnest-desktop/desktop.conf` (port, user name) and the desktop's HTTPS
+  certificate over your pinned SSH login. If your SSH account cannot read the certificate (the desktop
+  runs as another account), the app shows its fingerprint once for you to compare with
+  `sudo openssl x509 -noout -fingerprint -sha256 -in /etc/syncnest-desktop/tls/cert.pem`.
+- It then runs a small relay on this device, on `127.0.0.1` only. The relay talks HTTPS to the server,
+  accepts only the pinned certificate, and adds your login to each request. The page reaches the relay
+  only through a one-time link that gives it a random cookie; requests without that cookie, for another
+  host name, or from another web site are refused.
+- The Web Desktop password is stored like your SSH password: Android Keystore encryption on Android,
+  the system keyring (or a private file) on Windows and Linux. A wrong password shows a message, not a
+  login box.
 
 ## Themes
 
@@ -492,6 +515,9 @@ created only after all tests pass and only with the release key.
 | Graphs have gaps | The app was closed or Android delayed the background reading |
 | Large upload stops | Set the app's battery usage to **Unrestricted** |
 | Android says "App not installed" when updating to 2.2.0 | The signing key changed: uninstall the old version once, then install |
+| Web Desktop in the app: "Not installed" | Install it on the server (see [Web Desktop](#web-desktop-server)), then **Check again** |
+| Web Desktop in the app: "certificate changed" | Expected after reinstalling the Web Desktop; compare the fingerprint and trust it again |
+| Web Desktop on Windows/Linux opens in a normal browser tab | No Edge, Chrome, Chromium or Brave was found; it works the same in a tab |
 | Linux: `Depends: libasound2t64 ... not installable` | That was 2.2.0 on Ubuntu 22.04 / Debian 12 / Mint 21. Install 2.2.1 or newer, or use the portable `tar.gz` |
 | Windows SmartScreen blocks the installer | **More info → Run anyway**; the installer is not code-signed |
 | Desktop: passwords not remembered on Linux | No keyring service is running; Settings shows where they are stored instead |

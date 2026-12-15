@@ -109,11 +109,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startDir = { settings.filesStart }
     )
 
+    /** The Web Desktop page being shown inside the app, or null. */
+    var webDesktopUrl by mutableStateOf<String?>(null)
+    /** The page title; noVNC puts the desktop's name in it once connected. */
+    var webDesktopTitle by mutableStateOf("")
+
+    val webDesktop = com.homelab.syncnest.ui.WebDesktopState(
+        viewModelScope,
+        connect = { SftpRemote.connect(settings.serverConfig()) },
+        sshUser = { settings.username },
+        store = object : com.homelab.syncnest.ui.WebDesktopStore {
+            override var password: String
+                get() = settings.webDesktopPassword
+                set(v) { settings.webDesktopPassword = v }
+            override var pin: String
+                get() = settings.webDesktopPin
+                set(v) { settings.webDesktopPin = v }
+        },
+        onOpen = { url -> webDesktopUrl = url }
+    )
+
     init {
         SyncManager.load(app)
     }
 
     override fun onCleared() {
+        webDesktop.close()
         files.close()
         super.onCleared()
     }
