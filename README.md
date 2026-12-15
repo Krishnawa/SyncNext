@@ -74,12 +74,18 @@ sensors or battery are shown).
 | ![Desktop home](docs/screenshots/desktop-home.jpg) | ![Desktop health](docs/screenshots/desktop-health.jpg) |
 | **File manager** | **Light theme (GitHub Light)** |
 | ![Desktop files](docs/screenshots/desktop-files.jpg) | ![Desktop health, light theme](docs/screenshots/desktop-health-light.jpg) |
+| **Web Desktop screen** | **The server's desktop, opened from it** |
+| ![Desktop Web Desktop screen](docs/screenshots/desktop-webdesktop.jpg) | ![Web Desktop window](docs/screenshots/desktop-webdesktop-window.jpg) |
 
 ### Android
 
 | Files | Selecting to copy, cut or delete | Health gauges |
 |---|---|---|
 | ![Android files](docs/screenshots/android-files.jpg) | ![Android selection](docs/screenshots/android-files-selected.jpg) | ![Android health](docs/screenshots/android-health.jpg) |
+
+| Web Desktop inside the app (Server → Desktop) |
+|---|
+| <img src="docs/screenshots/android-webdesktop.jpg" alt="Android Web Desktop" width="300"> |
 
 | Home | Queue & History | Settings |
 |---|---|---|
