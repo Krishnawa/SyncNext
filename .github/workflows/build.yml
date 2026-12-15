@@ -140,7 +140,17 @@ jobs:
           bash gradlew :desktop:packageDeb :desktop:packageRpm :desktop:createDistributable --no-daemon
           VERSION=$(grep -oP 'val appVersion = "\K[^"]+' desktop/build.gradle.kts)
           mkdir -p dist
-          cp desktop/build/compose/binaries/main/deb/*.deb "dist/SyncNest-$VERSION-linux-amd64.deb"
+          # jpackage copies the runner's package names (libasound2t64, libpng16-16t64, ...),
+          # which don't exist on Ubuntu 22.04, Debian 12 or Mint 21. Offer the older name
+          # as an alternative for every "t64" dependency so the .deb installs on both.
+          rm -rf /tmp/debfix && dpkg-deb -R desktop/build/compose/binaries/main/deb/*.deb /tmp/debfix
+          sed -i -E '/^Depends:/ s/([a-z0-9.+-]+)t64( \([^)]*\))?/\1t64\2 | \1/g' /tmp/debfix/DEBIAN/control
+          grep '^Depends:' /tmp/debfix/DEBIAN/control
+          if grep '^Depends:' /tmp/debfix/DEBIAN/control | tr ',' '\n' | grep t64 | grep -v '|'; then
+            echo "A t64 dependency has no fallback"; exit 1
+          fi
+          fakeroot dpkg-deb -Zxz -b /tmp/debfix "dist/SyncNest-$VERSION-linux-amd64.deb"
+          dpkg-deb -f "dist/SyncNest-$VERSION-linux-amd64.deb" Depends
           cp desktop/build/compose/binaries/main/rpm/*.rpm "dist/SyncNest-$VERSION-linux-x86_64.rpm"
           tar -C desktop/build/compose/binaries/main/app -czf "dist/SyncNest-$VERSION-linux-x64-portable.tar.gz" SyncNest
           ls -la dist

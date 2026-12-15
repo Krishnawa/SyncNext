@@ -6,7 +6,7 @@ SyncNest copies your files to your own Ubuntu server over SFTP, lets you manage 
 shows how that server is doing. It runs on **Android, Windows and Linux**. There is no cloud account
 and no extra service to run: it uses the SSH server you already have.
 
-**Latest version: 2.2.0** · Android 8.0+ · Windows 10/11 (x64) · Linux x64 (.deb, .rpm or portable)
+**Latest version: 2.2.1** · Android 8.0+ · Windows 10/11 (x64) · Linux x64 (.deb, .rpm or portable)
 
 [**Download the latest release**](../../releases/latest)
 
@@ -191,7 +191,7 @@ files, and watch its health.
 |---|---|---|
 | Windows 10/11 | `SyncNest-<version>-windows-x64.msi` | Double-click. Installs for your user only, no admin needed. Windows SmartScreen may warn because the installer is not code-signed: **More info → Run anyway**. |
 | Windows, no install | `SyncNest-<version>-windows-x64-portable.zip` | Unzip anywhere and run `SyncNest\SyncNest.exe`. |
-| Ubuntu, Debian, Mint | `SyncNest-<version>-linux-amd64.deb` | `sudo apt install ./SyncNest-<version>-linux-amd64.deb`, then start SyncNest from the menu. |
+| Ubuntu 22.04+, Debian 12+, Mint 21+ | `SyncNest-<version>-linux-amd64.deb` | `sudo apt install ./SyncNest-<version>-linux-amd64.deb`, then start SyncNest from the menu. |
 | Fedora, openSUSE | `SyncNest-<version>-linux-x86_64.rpm` | `sudo dnf install ./SyncNest-<version>-linux-x86_64.rpm` |
 | Any x64 Linux | `SyncNest-<version>-linux-x64-portable.tar.gz` | `tar xzf …` and run `SyncNest/bin/SyncNest`. |
 
@@ -492,6 +492,7 @@ created only after all tests pass and only with the release key.
 | Graphs have gaps | The app was closed or Android delayed the background reading |
 | Large upload stops | Set the app's battery usage to **Unrestricted** |
 | Android says "App not installed" when updating to 2.2.0 | The signing key changed: uninstall the old version once, then install |
+| Linux: `Depends: libasound2t64 ... not installable` | That was 2.2.0 on Ubuntu 22.04 / Debian 12 / Mint 21. Install 2.2.1 or newer, or use the portable `tar.gz` |
 | Windows SmartScreen blocks the installer | **More info → Run anyway**; the installer is not code-signed |
 | Desktop: passwords not remembered on Linux | No keyring service is running; Settings shows where they are stored instead |
 | Desktop: no tray icon on Linux | Your desktop has no system tray (some GNOME setups need the AppIndicator extension); closing then quits |
