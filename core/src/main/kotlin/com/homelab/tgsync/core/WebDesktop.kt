@@ -41,7 +41,7 @@ class WebDesktopCertificateException(val actual: String) :
 
 /** Sign-in to the Web Desktop was refused. */
 class WebDesktopLoginException : IOException(
-    "Wrong Web Desktop password. On the server, `sudo syncnest-desktop password` makes a new one."
+    "Wrong Web Desktop password. On the server, \"sudo syncnest-desktop password\" makes a new one."
 )
 
 private fun hostForUrl(host: String) = if (':' in host && !host.startsWith("[")) "[$host]" else host
@@ -180,7 +180,9 @@ class WebDesktopProxy(
     private val pin: String,
     user: String,
     password: String,
-    private val timeoutMs: Int = 15_000
+    private val timeoutMs: Int = 15_000,
+    /** Diagnostics: one line per request, never the login or the cookie. */
+    private val log: (String) -> Unit = {}
 ) : Closeable {
     private val random = SecureRandom()
     private fun token() = ByteArray(24).also { random.nextBytes(it) }
@@ -237,6 +239,7 @@ class WebDesktopProxy(
                 val parts = requestLine.split(' ')
                 if (parts.size < 3) return reply(output, 400, "Bad request")
                 val target = parts[1]
+                log("${parts[0]} ${target.substringBefore('?')}")
                 val headers = lines.drop(1).mapNotNull { line ->
                     val i = line.indexOf(':')
                     if (i <= 0) null else line.substring(0, i).trim() to line.substring(i + 1).trim()
@@ -282,6 +285,7 @@ class WebDesktopProxy(
                     return reply(output, 502, e.message!!)
                 } catch (e: IOException) {
                     lastError = describeError(e)
+                    log("upstream failed: $lastError")
                     return reply(output, 502, "Could not reach the Web Desktop: ${describeError(e)}")
                 }
                 upstream.use {
@@ -303,6 +307,7 @@ class WebDesktopProxy(
                     val upIn = upstream.inputStream
                     val responseHead = WebDesktop.readHead(upIn) ?: return
                     val status = responseHead.substringBefore("\r\n").split(' ').getOrNull(1)
+                    log("${target.substringBefore('?')} -> $status")
                     if (status == "401") {
                         lastError = WebDesktopLoginException().message
                         return reply(output, 403, lastError!!)

@@ -74,7 +74,8 @@ class WebDesktopState(
     private val connect: () -> SftpRemote,
     private val sshUser: () -> String,
     private val store: WebDesktopStore,
-    private val onOpen: (url: String) -> Unit
+    private val onOpen: (url: String) -> Unit,
+    private val log: (String) -> Unit = {}
 ) {
     var status by mutableStateOf<WdStatus>(WdStatus.Unknown)
         private set
@@ -151,7 +152,7 @@ class WebDesktopState(
         val current = proxy
         if (current != null && current.isOpen && key == proxyKey) return current.newUrl()
         current?.close()
-        return WebDesktopProxy(info.host, info.port, pin, user, password).also {
+        return WebDesktopProxy(info.host, info.port, pin, user, password, log = log).also {
             proxy = it
             proxyKey = key
         }.url

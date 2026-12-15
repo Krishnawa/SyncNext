@@ -88,6 +88,10 @@ fun WebDesktopView(url: String, onTitle: (String) -> Unit = {}, close: () -> Uni
                             override fun onReceivedTitle(view: WebView, title: String?) {
                                 onTitle(title.orEmpty())
                             }
+                            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                                android.util.Log.d("SyncNestWeb", "console ${message.messageLevel()}: ${message.message()}")
+                                return true
+                            }
                         }
                         webViewClient = object : WebViewClient() {
                             // Only the relay on this device; anything else opens nowhere.

@@ -40,5 +40,6 @@ done
 if [ "$RESULT" != 0 ]; then
   cat app/build/outputs/androidTest-results/connected/debug/*.xml | grep -A25 '<failure' | head -150
   adb logcat -d | grep -E -A30 'FATAL EXCEPTION|TestRunner: failed' | head -150
+  echo "=== Web Desktop log"; adb logcat -d -s SyncNestWeb:D | tail -80
   exit 1
 fi

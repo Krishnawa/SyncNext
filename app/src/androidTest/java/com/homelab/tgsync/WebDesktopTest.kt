@@ -70,7 +70,12 @@ class WebDesktopTest {
         val activity = compose.activity
         val model = androidx.lifecycle.ViewModelProvider(activity)[com.homelab.tgsync.ui.MainViewModel::class.java]
         // noVNC titles the page "<desktop name> - noVNC" once the desktop is connected.
-        compose.waitUntil(90_000) { model.webDesktopTitle.contains(" - ") }
+        try {
+            compose.waitUntil(90_000) { model.webDesktopTitle.contains(" - ") }
+        } catch (e: Throwable) {
+            screenshot("13-webdesktop")
+            throw AssertionError("Desktop not connected; page title \"${model.webDesktopTitle}\"", e)
+        }
         Thread.sleep(6000) // let XFCE redraw at the phone's size
         screenshot("13-webdesktop")
         assertEquals(password, Settings(context).webDesktopPassword)

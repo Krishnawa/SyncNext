@@ -126,7 +126,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 get() = settings.webDesktopPin
                 set(v) { settings.webDesktopPin = v }
         },
-        onOpen = { url -> webDesktopUrl = url }
+        onOpen = { url -> webDesktopUrl = url },
+        log = { android.util.Log.d("SyncNestWeb", it) }
     )
 
     init {
