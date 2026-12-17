@@ -109,33 +109,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startDir = { settings.filesStart }
     )
 
-    /** The Web Desktop page being shown inside the app, or null. */
-    var webDesktopUrl by mutableStateOf<String?>(null)
-    /** The page title; noVNC puts the desktop's name in it once connected. */
-    var webDesktopTitle by mutableStateOf("")
+    /** The SyncNest Desktop: its windows outlive the screen, so closing it keeps them. */
+    val desktop = com.homelab.syncnest.ui.DesktopState()
+    var desktopOpen by mutableStateOf(false)
 
-    val webDesktop = com.homelab.syncnest.ui.WebDesktopState(
-        viewModelScope,
-        connect = { SftpRemote.connect(settings.serverConfig()) },
-        sshUser = { settings.username },
-        store = object : com.homelab.syncnest.ui.WebDesktopStore {
-            override var password: String
-                get() = settings.webDesktopPassword
-                set(v) { settings.webDesktopPassword = v }
-            override var pin: String
-                get() = settings.webDesktopPin
-                set(v) { settings.webDesktopPin = v }
-        },
-        onOpen = { url -> webDesktopUrl = url },
-        log = { android.util.Log.d("SyncNestWeb", it) }
+    val terminalApp = com.homelab.syncnest.ui.terminalApp(
+        desktop, viewModelScope, { SftpRemote.connect(settings.serverConfig()) }, touchKeys = true,
+        fontSize = { settings.terminalFontSize }, onFontSize = { settings.terminalFontSize = it }
     )
+
+    fun openTerminal() {
+        desktop.open(terminalApp)
+        desktopOpen = true
+    }
 
     init {
         SyncManager.load(app)
+        // The old server Web Desktop's saved password and certificate are no longer used.
+        settings.forgetWebDesktop()
     }
 
     override fun onCleared() {
-        webDesktop.close()
+        desktop.closeAll()
         files.close()
         super.onCleared()
     }

@@ -77,7 +77,7 @@ data class SyncState(
     val queued: List<String> = emptyList()
 )
 
-class Model(private val scope: CoroutineScope) {
+class Model(val scope: CoroutineScope) {
     private val store = Store()
     val history = FileHistory()
 
@@ -118,23 +118,24 @@ class Model(private val scope: CoroutineScope) {
 
     val files = FileManagerState(scope, ::connect) { config.filesStart }
 
-    var webDesktopNote by mutableStateOf<String?>(null)
+    /** The SyncNest Desktop's open windows; they stay open when another screen is shown. */
+    val desktop = com.homelab.syncnest.ui.DesktopState()
 
-    /** The server's Web Desktop, opened in a window of its own through a local signed-in proxy. */
-    val webDesktop = com.homelab.syncnest.ui.WebDesktopState(
-        scope, ::connect, { config.username },
-        object : com.homelab.syncnest.ui.WebDesktopStore {
-            override var password: String
-                get() = Secrets.get("webDesktopPassword").orEmpty()
-                set(v) = Secrets.set("webDesktopPassword", v.ifEmpty { null })
-            override var pin: String
-                get() = Secrets.get("webDesktopPin").orEmpty()
-                set(v) = Secrets.set("webDesktopPin", v.ifEmpty { null })
-        },
-        onOpen = { url ->
-            webDesktopNote = runCatching { WebWindow.open(url) }.getOrElse { "Could not open a browser: ${it.message}" }
-        }
-    )
+    /** The Terminal screen's shell, started the first time the screen is shown. */
+    var terminal by mutableStateOf<com.homelab.syncnest.ui.TerminalSession?>(null)
+        private set
+    var terminalFontSize by mutableStateOf(14f)
+
+    fun terminalSession(): com.homelab.syncnest.ui.TerminalSession =
+        terminal ?: com.homelab.syncnest.ui.TerminalSession(scope, ::connect).also { terminal = it }
+
+    fun closeTerminal() {
+        terminal?.close()
+        terminal = null
+    }
+
+    /** False while the window is hidden in the tray or minimized: then nothing polls the server. */
+    var windowShown by mutableStateOf(true)
 
     data class Sample(val time: Long, val cpu: Double?, val ram: Double?, val down: Double?, val up: Double?, val temp: Double?)
 
@@ -334,6 +335,7 @@ class Model(private val scope: CoroutineScope) {
         control?.stop(StopReason.SYSTEM)
         stopHealth()
         files.close()
-        webDesktop.close()
+        closeTerminal()
+        desktop.closeAll()
     }
 }
