@@ -303,7 +303,9 @@ fun TerminalView(
             BasicTextField(
                 value = field,
                 onValueChange = { v ->
-                    val old = SENTINEL
+                    // Compared with the last text this field held, not with a fixed value: typing
+                    // can arrive before a reset reaches the field, and must not be sent twice.
+                    val old = field.text
                     val now = v.text
                     when {
                         now.length > old.length && now.startsWith(old) -> sendInput(now.substring(old.length).replace('\n', '\r'))
@@ -314,7 +316,11 @@ fun TerminalView(
                             sendInput(now.substring(common).replace('\n', '\r'))
                         }
                     }
-                    field = TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
+                    // Keep what was typed (so the next change is measured from it), and start
+                    // again only when it gets long or the keyboard has deleted into the padding.
+                    field = if (now.length in SENTINEL.length..200 && now.startsWith(SENTINEL)) {
+                        TextFieldValue(now, TextRange(now.length))
+                    } else TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
