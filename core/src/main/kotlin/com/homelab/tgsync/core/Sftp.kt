@@ -2,6 +2,7 @@ package com.homelab.tgsync.core
 
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
@@ -14,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -451,6 +453,20 @@ class SftpRemote private constructor(
         }
     }
 
+    /**
+     * Opens an interactive login shell on a pseudo-terminal of [cols] x [rows] characters, for the
+     * app's terminal. It lives on this SSH connection: closing this [SftpRemote] ends it too.
+     */
+    fun openShell(cols: Int, rows: Int): RemoteShell {
+        val channel = session.openChannel("shell") as ChannelShell
+        channel.setPtyType("xterm-256color", cols, rows, 0, 0)
+        channel.setEnv("COLORTERM", "truecolor")
+        val input = channel.inputStream
+        val output = channel.outputStream
+        channel.connect(15_000)
+        return RemoteShell(channel, input, output)
+    }
+
     override fun close() {
         runCatching { sftp.disconnect() }
         runCatching { session.disconnect() }
@@ -567,5 +583,31 @@ fun describeError(e: Throwable): String {
         "session is down" in text || "inputstream is closed" in text || "Broken pipe" in text || "reset" in text ->
             "The connection to the server was lost."
         else -> e.message ?: e.javaClass.simpleName
+    }
+}
+
+/** An interactive shell on the server. Reading [input] blocks until the server sends something. */
+class RemoteShell internal constructor(
+    private val channel: ChannelShell,
+    val input: InputStream,
+    private val output: OutputStream
+) : Closeable {
+    val isOpen: Boolean get() = channel.isConnected && !channel.isClosed
+
+    /** The shell's exit status once it has ended, or -1. */
+    val exitStatus: Int get() = channel.exitStatus
+
+    @Synchronized
+    fun write(bytes: ByteArray) {
+        output.write(bytes)
+        output.flush()
+    }
+
+    fun resize(cols: Int, rows: Int, widthPx: Int = 0, heightPx: Int = 0) {
+        runCatching { channel.setPtySize(cols, rows, widthPx, heightPx) }
+    }
+
+    override fun close() {
+        runCatching { channel.disconnect() }
     }
 }

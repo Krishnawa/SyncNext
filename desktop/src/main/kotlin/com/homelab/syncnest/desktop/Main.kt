@@ -56,9 +56,9 @@ import com.homelab.syncnest.ui.Themes
 import kotlinx.coroutines.launch
 import javax.swing.UIManager
 
-const val APP_VERSION = "2.3.0"
+const val APP_VERSION = "2.4.0"
 
-enum class Screen(val label: String) { HOME("Home"), FILES("Files"), HEALTH("Health"), DESKTOP("Desktop"), SYNC("Sync"), HISTORY("History"), SETTINGS("Settings") }
+enum class Screen(val label: String) { HOME("Home"), FILES("Files"), HEALTH("Health"), DESKTOP("Desktop"), TERMINAL("Terminal"), SYNC("Sync"), HISTORY("History"), SETTINGS("Settings") }
 
 @Composable
 private fun icon(s: Screen): ImageVector = when (s) {
@@ -66,6 +66,7 @@ private fun icon(s: Screen): ImageVector = when (s) {
     Screen.FILES -> AppIcons.Folder
     Screen.HEALTH -> AppIcons.Speed
     Screen.DESKTOP -> AppIcons.Desktop
+    Screen.TERMINAL -> AppIcons.Terminal
     Screen.SYNC -> AppIcons.Sync
     Screen.HISTORY -> AppIcons.History
     Screen.SETTINGS -> Icons.Filled.Settings
@@ -112,6 +113,7 @@ fun main() {
             onPreviewKeyEvent = { e -> handleKeys(model, e) }
         ) {
             window.minimumSize = java.awt.Dimension(900, 600)
+            model.windowShown = visible && !windowState.isMinimized
             val systemDark = isSystemInDarkTheme()
             SyncNestTheme(Themes.resolve(model.config.theme, systemDark)) {
                 App(model)
@@ -145,7 +147,14 @@ private fun handleKeys(model: Model, e: androidx.compose.ui.input.key.KeyEvent):
 fun App(model: Model) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(model.configured) { if (model.configured) model.startHealth() }
+    // Server readings only while something on screen shows them: the window is open and it is on
+    // Home, Health, or the desktop with its Health window open.
+    val wantsHealth = model.configured && model.windowShown && when (currentScreen) {
+        Screen.HOME, Screen.HEALTH -> true
+        Screen.DESKTOP -> model.desktop.windows.any { it.app.id == "health" && !it.minimized }
+        else -> false
+    }
+    LaunchedEffect(wantsHealth) { if (wantsHealth) model.startHealth() else model.stopHealth() }
     LaunchedEffect(model.files.message) {
         model.files.message?.let { text ->
             model.files.message = null
@@ -190,7 +199,8 @@ fun App(model: Model) {
                         Screen.HOME -> HomeScreen(model)
                         Screen.FILES -> FilesScreen(model)
                         Screen.HEALTH -> HealthScreen(model)
-                        Screen.DESKTOP -> WebDesktopScreen(model)
+                        Screen.DESKTOP -> DesktopScreen(model)
+                        Screen.TERMINAL -> TerminalScreen(model)
                         Screen.SYNC -> SyncScreen(model)
                         Screen.HISTORY -> HistoryScreen(model)
                         Screen.SETTINGS -> SettingsScreen(model)

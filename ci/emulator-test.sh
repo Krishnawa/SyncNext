@@ -25,12 +25,11 @@ ARG=-Pandroid.testInstrumentationRunnerArguments
 RESULT=0
 bash gradlew :app:connectedDebugAndroidTest --no-daemon \
     $ARG.sftpUser=my $ARG.sftpPassword="$SFTP_PASSWORD" \
-    $ARG.sftpFingerprint="$SFTP_FINGERPRINT" $ARG.sftpKey="$SFTP_KEY_BASE64" \
-    $ARG.webDesktopPassword="${WD_PASSWORD:-}" || RESULT=1
+    $ARG.sftpFingerprint="$SFTP_FINGERPRINT" $ARG.sftpKey="$SFTP_KEY_BASE64" || RESULT=1
 
 # Screenshots from the health test (test server data only), printed so they can be inspected.
 pip install -q --break-system-packages pillow >/dev/null 2>&1 || true
-for shot in 1-overview 2-graphs 3-graphs 4-details 5-system 6-offline 7-files 8-selected 9-pasted 10a-picker 10-dracula 11-latte 12-webdesktop-card 13-webdesktop; do
+for shot in 1-overview 2-graphs 3-graphs 4-details 5-system 6-offline 7-files 8-selected 9-pasted 10a-picker 10-dracula 11-latte 12-desktop 13-terminal; do
   adb pull /data/local/tmp/shot-$shot.png "$T/shot.png" >/dev/null 2>&1 || continue
   python3 -c "from PIL import Image; im=Image.open('$T/shot.png').convert('RGB'); im.thumbnail((540,1200)); im.save('$T/shot.jpg', quality=65)"
   echo "SHOT:$shot:$(base64 -w0 "$T/shot.jpg")"
@@ -40,6 +39,5 @@ done
 if [ "$RESULT" != 0 ]; then
   cat app/build/outputs/androidTest-results/connected/debug/*.xml | grep -A25 '<failure' | head -150
   adb logcat -d | grep -E -A30 'FATAL EXCEPTION|TestRunner: failed' | head -150
-  echo "=== Web Desktop log"; adb logcat -d -s SyncNestWeb:D | tail -80
   exit 1
 fi

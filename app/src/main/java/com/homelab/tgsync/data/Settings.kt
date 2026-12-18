@@ -107,13 +107,17 @@ class Settings(context: Context) {
         get() = secret("passphrase")
         set(v) = setSecret("passphrase", v)
 
-    /** The server's Web Desktop: its password (encrypted like the SSH password) and pinned certificate. */
-    var webDesktopPassword: String
-        get() = secret("webDesktopPassword")
-        set(v) = setSecret("webDesktopPassword", v)
-    var webDesktopPin: String
-        get() = text("webDesktopPin", "")
-        set(v) = put("webDesktopPin", v)
+    /** Removes what the retired server Web Desktop (version 2.3) saved: its password and certificate. */
+    fun forgetWebDesktop() {
+        if (prefs.contains("webDesktopPassword") || prefs.contains("webDesktopPin")) {
+            prefs.edit { remove("webDesktopPassword"); remove("webDesktopPin") }
+        }
+    }
+
+    /** Text size in the terminal. */
+    var terminalFontSize: Float
+        get() = prefs.getFloat("terminalFontSize", 13f)
+        set(v) = prefs.edit { putFloat("terminalFontSize", v) }
 
     var notifyCompleted: Boolean
         get() = flag("notifyCompleted", true)

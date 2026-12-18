@@ -294,6 +294,32 @@ class FileManagerState(
      * Nothing is retried after it started, so an operation can never run twice.
      */
     private suspend fun <T> server(block: (SftpRemote) -> T): T = withContext(Dispatchers.IO) {
+        idleJob?.cancel()
+        try {
+            serverLocked(block)
+        } finally {
+            disconnectWhenIdle()
+        }
+    }
+
+    private var idleJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Ends the SSH login after [IDLE_MS] without a request, so the server keeps no process for a
+     * file manager that is just being looked at. The next request logs in again.
+     */
+    private fun disconnectWhenIdle() {
+        idleJob?.cancel()
+        idleJob = scope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(IDLE_MS)
+            lock.withLock {
+                runCatching { remote?.close() }
+                remote = null
+            }
+        }
+    }
+
+    private suspend fun <T> serverLocked(block: (SftpRemote) -> T): T = run {
         lock.withLock {
             val current = remote?.takeIf { it.isAlive } ?: run {
                 runCatching { remote?.close() }
@@ -313,6 +339,7 @@ class FileManagerState(
     }
 
     companion object {
+        const val IDLE_MS = 90_000L
         fun count(n: Int) = if (n == 1) "1 item" else "$n items"
     }
 }

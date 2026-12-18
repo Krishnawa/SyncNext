@@ -309,15 +309,15 @@ private fun SyncProgressCard(model: Model) {
 // ---------------- Files ----------------
 
 @Composable
-fun FilesScreen(model: Model) {
+fun FilesScreen(model: Model, title: Boolean = true) {
     if (!model.configured) {
         Page("Files") { NotSetUp() }
         return
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("Server files", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
+    Column(Modifier.fillMaxSize().padding(horizontal = if (title) 16.dp else 8.dp, vertical = if (title) 12.dp else 6.dp)) {
+        if (title) Text("Server files", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
-        Text("Ctrl+C copy · Ctrl+X cut · Ctrl+V paste · F2 rename · Delete · double-click to open",
+        if (title) Text("Ctrl+C copy · Ctrl+X cut · Ctrl+V paste · F2 rename · Delete · double-click to open",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
         Card(Modifier.fillMaxSize()) {
@@ -369,31 +369,56 @@ private fun NotSetUp() {
     }
 }
 
-// ---------------- Web Desktop ----------------
+// ---------------- Desktop and terminal ----------------
 
+/** The SyncNest Desktop: windows for files, health and terminals, all drawn on this PC. */
 @Composable
-fun WebDesktopScreen(model: Model) {
-    ScrollPage("Web Desktop") {
-        if (!model.configured) {
-            NotSetUp()
-            return@ScrollPage
+fun DesktopScreen(model: Model) {
+    if (!model.configured) {
+        Page("Desktop") { NotSetUp() }
+        return
+    }
+    val apps = remember(model) {
+        listOf(
+            com.homelab.syncnest.ui.DesktopApp("files", "Files", AppIcons.Folder) { FilesScreen(model, title = false) },
+            com.homelab.syncnest.ui.DesktopApp("health", "Health", AppIcons.Speed) { HealthScreen(model, title = false) },
+            com.homelab.syncnest.ui.terminalApp(
+                model.desktop, model.scope, model::connect, touchKeys = false,
+                fontSize = { model.terminalFontSize }, onFontSize = { model.terminalFontSize = it }
+            )
+        )
+    }
+    // Used by the CI screenshots: open some windows at once.
+    LaunchedEffect(Unit) {
+        System.getenv("SYNCNEST_DESKTOP_OPEN")?.split(',')?.forEach { id ->
+            apps.firstOrNull { it.id == id.trim() }?.let { model.desktop.open(it) }
         }
-        com.homelab.syncnest.ui.WebDesktopPanel(model.webDesktop, "Open Web Desktop", Modifier.widthIn(max = 760.dp))
-        // Used by the CI screenshots: open it as soon as it has been found.
-        val auto = remember { System.getenv("SYNCNEST_OPEN_WEB_DESKTOP") == "1" }
-        val ready = model.webDesktop.status is com.homelab.syncnest.ui.WdStatus.Ready
-        LaunchedEffect(ready) { if (auto && ready) model.webDesktop.open() }
-        model.webDesktopNote?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Card(Modifier.widthIn(max = 760.dp)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tips", style = MaterialTheme.typography.titleMedium)
-                Text("• The desktop resizes to the window. Use F11 for full screen.")
-                Text("• The panel on the left edge has the clipboard and keys such as Ctrl+Alt+Del.")
-                Text("• Closing the window leaves your apps running on the server; open it again to continue.")
-                Text("• Move files between this PC and the server with the Files screen.")
+    }
+    com.homelab.syncnest.ui.NestDesktop(model.desktop, apps, model.config.serverName.ifBlank { model.config.host })
+}
+
+/** A full-size terminal on the server. The shell ends with "Close session" or when the app quits. */
+@Composable
+fun TerminalScreen(model: Model) {
+    if (!model.configured) {
+        Page("Terminal") { NotSetUp() }
+        return
+    }
+    val session = model.terminalSession()
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Terminal", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                Text("Ctrl+Shift+C copy screen · Ctrl+Shift+V paste · Shift+PgUp/PgDn scroll back",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            OutlinedButton(onClick = { model.closeTerminal() }) { Text("Close session") }
+        }
+        Card(Modifier.fillMaxSize()) {
+            com.homelab.syncnest.ui.TerminalView(
+                session, Modifier.fillMaxSize(), touchKeys = false,
+                fontSize = model.terminalFontSize, onFontSize = { model.terminalFontSize = it }
+            )
         }
     }
 }
@@ -401,12 +426,8 @@ fun WebDesktopScreen(model: Model) {
 // ---------------- Health ----------------
 
 @Composable
-fun HealthScreen(model: Model) {
-    DisposableEffect(Unit) {
-        model.startHealth()
-        onDispose { }
-    }
-    ScrollPage("Server health", actions = {
+fun HealthScreen(model: Model, title: Boolean = true) {
+    ScrollPage(if (title) "Server health" else "", actions = {
         when (model.healthOnline) {
             true -> StatusPill("Live · every ${model.config.healthSeconds} s", Color(0xFF2FA36B))
             false -> StatusPill("Offline", MaterialTheme.colorScheme.error)

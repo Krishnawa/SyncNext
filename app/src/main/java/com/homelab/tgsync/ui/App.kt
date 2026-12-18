@@ -167,7 +167,7 @@ fun AppScreen(model: MainViewModel) {
                             when (serverPage) {
                                 0 -> HealthScreen(model, Modifier.fillMaxWidth(), openSettings = { tab = 4 })
                                 1 -> StorageScreen(model, Modifier.fillMaxWidth())
-                                else -> WebDesktopTab(model, Modifier.fillMaxWidth())
+                                else -> DesktopTab(model, Modifier.fillMaxWidth())
                             }
                         }
                         else -> SettingsScreen(model, width)
@@ -178,13 +178,14 @@ fun AppScreen(model: MainViewModel) {
     }
 
     androidx.compose.animation.AnimatedVisibility(
-        model.webDesktopUrl != null,
+        model.desktopOpen,
         enter = androidx.compose.animation.fadeIn(tween(250)) + androidx.compose.animation.scaleIn(tween(300), initialScale = 0.96f),
         exit = androidx.compose.animation.fadeOut(tween(200))
     ) {
-        // Keeps the last address while the exit animation runs.
-        val url = remember { mutableStateOf("") }.apply { model.webDesktopUrl?.let { value = it } }.value
-        if (url.isNotEmpty()) WebDesktopView(url, onTitle = { model.webDesktopTitle = it }) { model.webDesktopUrl = null }
+        DesktopOverlay(model) { text ->
+            snackbar.currentSnackbarData?.dismiss()
+            scope.launch { snackbar.showSnackbar(text) }
+        }
     }
 
     model.message?.let { text ->
